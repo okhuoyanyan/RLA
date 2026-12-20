@@ -35,6 +35,8 @@ public static class GuidedAutoRunner
     public const double MinAmplitude = 0.012;
     public const double MaxAmplitude = 0.30;
     private const int MaxTrials = 4;
+    /// <summary>M1 同设备扫频自动测量默认连续采集 3 次并做相干平均（提升 CSD/群延迟信噪比约 +4.8 dB）。</summary>
+    public const int AutoSweepRepeats = 3;
 
     public static async Task<AutoLevelOutcome> MeasureSideAsync(EarLabSession session, ChannelSide side, Action<string>? progress, CancellationToken ct = default)
     {
@@ -176,11 +178,48 @@ public static class GuidedAutoRunner
                 accepted = res; chosenAmp = amplitude; chosenMicVol = curMicVol; break;
             }
             if (accepted == null) return Fail("连续调整后仍未得到稳定结果。请检查耳机连接和耳塞密封后再试。", null, amplitude);
+
+            // 3) 若为 M1 同设备扫频，按已锁定最佳电平自动再补采 2 次（共 3 次），做脉冲响应相干平均与同位稳定性统计，
+            //    显著压低底噪（约 +4.8 dB SNR），让 CSD 3D 瀑布图与群延迟一次点击即清晰可用。
+            if (accepted.ModeCode == "M1" && AutoSweepRepeats > 1)
+            {
+                var captures = new List<MeasurementResult> { accepted };
+                for (int r = 2; r <= AutoSweepRepeats; r++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke($"正在测量{sideName}（第 {r}/{AutoSweepRepeats} 次相干平均）…");
+                    var repReq = new MeasurementRequest
+                    {
+                        OutputDeviceId = outId, InputDeviceId = inId, Side = side, ModeOverride = "sweep",
+                        Amplitude = Math.Round(chosenAmp, 4), SweepSeconds = 2.8, NoiseSeconds = 6.0
+                    };
+                    try
+                    {
+                        var extra = await session.Audio.MeasureAsync(repReq, session.Calibration, null, ct);
+                        Log($"repeat#{r}/{AutoSweepRepeats} amp={chosenAmp:0.0000} mic={chosenMicVol:P0} quality={extra.Quality} peak={extra.PeakDb:0.00} snr={extra.SnrDb:0.0} clip={extra.Clipping} signal={extra.HasSignal}");
+                        if (extra.HasSignal && !extra.Clipping && extra.ModeCode == "M1" && extra.Quality != "NeedsRetake")
+                            captures.Add(extra);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception rx)
+                    {
+                        Log($"repeat#{r} skipped: {rx.Message}");
+                    }
+                }
+
+                if (captures.Count >= 2)
+                {
+                    accepted = MergeSweepRepeats(session, captures);
+                    Log($"merged repeats={captures.Count} snr={accepted.SnrDb:0.0} stdMean={accepted.RepeatStdMeanDb:0.00} p95={accepted.RepeatStdP95Db:0.00} max={accepted.RepeatStdMaxDb:0.00}");
+                }
+            }
+
             session.SuggestedMeasureAmplitude = chosenAmp;
             string micNote = micVolChanged ? $" · 麦克风 {origMicVol:P0}→{chosenMicVol:P0}" : "";
-            Log($"ACCEPT side={side} amp={chosenAmp:0.0000} mic={chosenMicVol:P0} quality={accepted.Quality} peak={accepted.PeakDb:0.00} snr={accepted.SnrDb:0.0}");
-            progress?.Invoke($"{sideName}测量完成{micNote}（SNR {accepted.SnrDb:0.0} dB）");
-            return new AutoLevelOutcome { Success = true, Measurement = accepted, Amplitude = chosenAmp, Message = $"{sideName}测量完成{micNote}（SNR {accepted.SnrDb:0.0} dB）", Attempts = new List<string>(log) };
+            string repNote = accepted.RepeatCount >= 2 ? $" · {accepted.RepeatCount}次平均" : "";
+            Log($"ACCEPT side={side} amp={chosenAmp:0.0000} mic={chosenMicVol:P0} repeats={accepted.RepeatCount} quality={accepted.Quality} peak={accepted.PeakDb:0.00} snr={accepted.SnrDb:0.0}");
+            progress?.Invoke($"{sideName}测量完成{micNote}{repNote}（SNR {accepted.SnrDb:0.0} dB）");
+            return new AutoLevelOutcome { Success = true, Measurement = accepted, Amplitude = chosenAmp, Message = $"{sideName}测量完成{micNote}{repNote}（SNR {accepted.SnrDb:0.0} dB）", Attempts = new List<string>(log) };
         }
         catch (OperationCanceledException)
         {
@@ -199,6 +238,97 @@ public static class GuidedAutoRunner
             }
             try { File.AppendAllLines(Path.Combine(session.LocalRoot, "auto_log.txt"), log); } catch { }
         }
+    }
+
+    private static MeasurementResult MergeSweepRepeats(EarLabSession session, List<MeasurementResult> captures)
+    {
+        var first = captures[0];
+        int fs = first.OutputSampleRate > 0 ? first.OutputSampleRate : 48000;
+        var irInputs = captures
+            .Where(c => c.ImpulseResponse.Count >= 64)
+            .Select(c => ((IReadOnlyList<double>)c.ImpulseResponse, c.ImpulsePeakIndex))
+            .ToList();
+        var avgTime = ResponseTimeAnalysis.AverageAlignedImpulseResponses(irInputs, fs);
+
+        // 线性幅值域平均 RawUncalibrated，再重新应用校准与质量标签
+        var freqRef = first.RawUncalibrated;
+        var avgRaw = new List<CurvePoint>(freqRef.Count);
+        for (int i = 0; i < freqRef.Count; i++)
+        {
+            double f = freqRef[i].Frequency;
+            double linSum = 0.0;
+            foreach (var c in captures)
+            {
+                double db = (i < c.RawUncalibrated.Count && Math.Abs(c.RawUncalibrated[i].Frequency - f) < 1e-3)
+                    ? c.RawUncalibrated[i].ValueDb
+                    : FrequencyCurve.InterpolateLog(c.RawUncalibrated, f);
+                linSum += Math.Pow(10.0, db / 20.0);
+            }
+            avgRaw.Add(new CurvePoint(f, 20.0 * Math.Log10(Math.Max(1e-12, linSum / captures.Count))));
+        }
+
+        // 计算同位连测 100 Hz–8 kHz 逐点离散度
+        double stdMean = -1, stdP95 = -1, stdMax = -1;
+        try
+        {
+            var grid = FrequencyCurve.CreateLogGrid(180, 100, 8000);
+            var curves = captures.Select(c => FrequencyCurve.NormalizeAt(FrequencyCurve.SmoothFractionalOctave(c.SmoothCalibrated, 24))).ToList();
+            var stds = new List<double>(grid.Length);
+            foreach (double f in grid)
+            {
+                double mean = curves.Average(c => FrequencyCurve.InterpolateLog(c, f));
+                double variance = curves.Average(c => { double d = FrequencyCurve.InterpolateLog(c, f) - mean; return d * d; });
+                stds.Add(Math.Sqrt(variance));
+            }
+            stds.Sort();
+            stdMean = stds.Average();
+            stdP95 = stds[(int)Math.Min(stds.Count - 1, Math.Floor(stds.Count * 0.95))];
+            stdMax = stds[^1];
+        }
+        catch { }
+
+        double snrGain = 10.0 * Math.Log10(captures.Count);
+        double avgNoise = captures.Average(c => c.NoiseFloorDb) - snrGain;
+        double avgSnr = Math.Clamp(captures.Average(c => c.SnrDb) + snrGain, 0, 120);
+        double avgPeak = captures.Average(c => c.PeakDb);
+        double avgRms = captures.Average(c => c.SignalRmsDb);
+
+        var merged = new MeasurementResult
+        {
+            Side = first.Side,
+            ModeCode = first.ModeCode,
+            ModeLabel = $"{first.ModeLabel} ({captures.Count}次平均)",
+            OutputDeviceId = first.OutputDeviceId,
+            OutputDeviceName = first.OutputDeviceName,
+            InputDeviceId = first.InputDeviceId,
+            InputDeviceName = first.InputDeviceName,
+            CaptureSampleRate = first.CaptureSampleRate,
+            OutputSampleRate = first.OutputSampleRate,
+            PeakDb = avgPeak,
+            SignalRmsDb = avgRms,
+            NoiseFloorDb = avgNoise,
+            SnrDb = avgSnr,
+            Clipping = captures.Any(c => c.Clipping),
+            HasSignal = captures.All(c => c.HasSignal),
+            Quality = avgSnr < 20 ? "NeedsRetake" : (avgSnr < 30 || avgPeak < -34 ? "Usable" : "Good"),
+            Warnings = new List<string>(first.Warnings),
+            RawUncalibrated = avgRaw,
+            CalibrationName = first.CalibrationName,
+            WavPath = first.WavPath,
+            Timestamp = DateTimeOffset.Now,
+            ImpulseResponse = avgTime.Count >= 1 ? avgTime.ImpulseResponse : first.ImpulseResponse,
+            ImpulsePeakIndex = avgTime.Count >= 1 ? avgTime.ImpulsePeakIndex : first.ImpulsePeakIndex,
+            PhaseDegrees = avgTime.Count >= 1 ? avgTime.PhaseDegrees : first.PhaseDegrees,
+            GroupDelayMs = avgTime.Count >= 1 ? avgTime.GroupDelayMs : first.GroupDelayMs,
+            Decay = avgTime.Count >= 1 ? avgTime.Decay : first.Decay,
+            RepeatCount = captures.Count,
+            RepeatStdMeanDb = stdMean,
+            RepeatStdP95Db = stdP95,
+            RepeatStdMaxDb = stdMax,
+        };
+        session.Audio.ApplyCalibrationAndQuality(merged, session.Calibration);
+        merged.Warnings.Add($"平均：{captures.Count} 次同位 M1 扫频相干叠加（IR 底噪约 -{snrGain:0.0} dB）。");
+        return merged;
     }
 
     /// <summary>

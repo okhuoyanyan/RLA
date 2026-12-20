@@ -128,4 +128,49 @@ public class ResponseAnalysisTests
         Assert.True(at0 > atEnd + 8.0, $"Expected 3 kHz resonance decay > 8 dB, got {at0:0.0} -> {atEnd:0.0}");
         Assert.All(csd.LevelsDb[fIdx], v => Assert.InRange(v, -40.0, 0.0));
     }
+
+    [Fact]
+    public void AverageAlignedImpulseResponses_AlignsShiftsAndReducesNoise()
+    {
+        const int fs = 48000;
+        const int len = 2048;
+        var rng = new Random(123);
+        var clean = new double[len];
+        const int basePeak = 512;
+        clean[basePeak] = 1.0;
+        for (int i = 0; i < 600; i++)
+        {
+            double t = i / (double)fs;
+            clean[basePeak + i] += 0.35 * Math.Exp(-t / 0.002) * Math.Sin(2 * Math.PI * 2500 * t);
+        }
+
+        var captures = new List<(IReadOnlyList<double> Ir, int PeakIndex)>();
+        var shifts = new[] { 0, 7, -5 };
+        foreach (int sh in shifts)
+        {
+            var noisy = new double[len];
+            for (int i = 0; i < len; i++)
+            {
+                int src = i - sh;
+                double s = (src >= 0 && src < len) ? clean[src] : 0.0;
+                noisy[i] = s + (rng.NextDouble() * 2 - 1) * 0.03;
+            }
+            captures.Add((noisy, basePeak + sh));
+        }
+
+        static double TailRms(IReadOnlyList<double> ir, int start, int count)
+        {
+            double sum = 0;
+            for (int i = start; i < start + count; i++) sum += ir[i] * ir[i];
+            return Math.Sqrt(sum / count);
+        }
+
+        double singleTail = TailRms(captures[0].Ir, 1400, 400);
+        var avg = ResponseTimeAnalysis.AverageAlignedImpulseResponses(captures, fs);
+        Assert.Equal(3, avg.Count);
+        Assert.Equal(len, avg.ImpulseResponse.Count);
+        Assert.InRange(avg.ImpulsePeakIndex, basePeak - 1, basePeak + 1);
+        double avgTail = TailRms(avg.ImpulseResponse, 1400, 400);
+        Assert.True(avgTail < singleTail * 0.78, $"Expected noise reduction after 3x averaging: single={singleTail:0.0000}, avg={avgTail:0.0000}");
+    }
 }

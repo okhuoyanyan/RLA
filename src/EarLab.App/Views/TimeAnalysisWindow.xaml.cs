@@ -88,7 +88,7 @@ public partial class TimeAnalysisWindow : Window
 
         HeaderInfoText.Text = $"{m.ModeLabel} · {m.OutputSampleRate} Hz · {m.Timestamp:HH:mm:ss}";
         string wav = string.IsNullOrWhiteSpace(m.WavPath) ? "未保存" : m.WavPath!;
-        DetailsText.Text = $"质量：{m.Quality} · 峰值 {m.PeakDb:0.0} dBFS · SNR {m.SnrDb:0.0} dB；IR {m.ImpulseResponse.Count} 点（峰值位置 {m.ImpulsePeakIndex}，采样率 {m.OutputSampleRate} Hz），相位 {m.PhaseDegrees.Count} 点，群延迟 {m.GroupDelayMs.Count} 点，CSD {grid.FrequenciesHz.Count}×{grid.TimesMs.Count}。\n" +
+        DetailsText.Text = $"质量：{m.Quality} · 峰值 {m.PeakDb:0.0} dBFS · SNR {m.SnrDb:0.0} dB{(m.RepeatCount >= 2 ? $"（已 {m.RepeatCount} 次相干平均）" : "")}；IR {m.ImpulseResponse.Count} 点（峰值位置 {m.ImpulsePeakIndex}，采样率 {m.OutputSampleRate} Hz），相位 {m.PhaseDegrees.Count} 点，群延迟 {m.GroupDelayMs.Count} 点，CSD {grid.FrequenciesHz.Count}×{grid.TimesMs.Count}。\n" +
             RepeatabilityLine(choice) + "\n" +
             $"原始采集：{wav}\n" +
             "说明：CSD 是耳机在人工耳参考点处的累积频谱衰减，能直观定位共振峰余振（拖尾越长颜色越暖）；M1 反卷积仅对同设备/同步时钟有效。";
@@ -97,26 +97,44 @@ public partial class TimeAnalysisWindow : Window
 
     private string RepeatabilityLine(SideChoice choice)
     {
-        bool left = ReferenceEquals(choice.Result, _session.Left);
+        var m = choice.Result;
+        var parts = new List<string>();
+        if (m != null && m.RepeatCount >= 2)
+        {
+            double snrGain = 10.0 * Math.Log10(m.RepeatCount);
+            if (m.RepeatStdMeanDb >= 0)
+                parts.Add($"同位连测平均（本次自动 {m.RepeatCount} 次 · IR 信噪比约 +{snrGain:0.0} dB）：100 Hz–8 kHz 采集波动 平均 {m.RepeatStdMeanDb:0.00} dB · P95 {m.RepeatStdP95Db:0.00} dB · 最大 {m.RepeatStdMaxDb:0.00} dB。");
+            else
+                parts.Add($"同位连测平均（本次自动 {m.RepeatCount} 次 · IR 信噪比约 +{snrGain:0.0} dB）。");
+        }
+
+        bool left = ReferenceEquals(m, _session.Left);
         var hist = left ? _session.LeftHistory : _session.RightHistory;
         int n = hist.Count;
-        if (n < 2) return "重复性：当前只有 1 次有效测量。重新佩戴后至少再测 2 次（建议 3–5 次）即可显示逐点离散度。";
-        try
+        if (n < 2)
         {
-            var grid = FrequencyCurve.CreateLogGrid(180, 100, 8000);
-            var curves = hist.TakeLast(8).Select(h => FrequencyCurve.NormalizeAt(FrequencyCurve.SmoothFractionalOctave(h.SmoothCalibrated, 24))).ToList();
-            var stds = new List<double>();
-            foreach (double f in grid)
-            {
-                double mean = curves.Average(c => FrequencyCurve.InterpolateLog(c, f));
-                double var = curves.Average(c => { double d = FrequencyCurve.InterpolateLog(c, f) - mean; return d * d; });
-                stds.Add(Math.Sqrt(var));
-            }
-            stds.Sort();
-            double avg = stds.Average(), p95 = stds[(int)Math.Min(stds.Count - 1, Math.Floor(stds.Count * .95))], mx = stds[^1];
-            return $"重复性（最近 {n} 次，含重新佩戴）：100 Hz–8 kHz 逐点标准差 平均 {avg:0.00} dB · P95 {p95:0.00} dB · 最大 {mx:0.00} dB。";
+            parts.Add("重戴一致性（不影响单次 CSD 瀑布图）：目前只有 1 组历史记录；如想对比不同佩戴位置的差异，可在取下重戴后再测几组。");
         }
-        catch (Exception ex) { return "重复性计算失败：" + ex.Message; }
+        else
+        {
+            try
+            {
+                var grid = FrequencyCurve.CreateLogGrid(180, 100, 8000);
+                var curves = hist.TakeLast(8).Select(h => FrequencyCurve.NormalizeAt(FrequencyCurve.SmoothFractionalOctave(h.SmoothCalibrated, 24))).ToList();
+                var stds = new List<double>();
+                foreach (double f in grid)
+                {
+                    double mean = curves.Average(c => FrequencyCurve.InterpolateLog(c, f));
+                    double var = curves.Average(c => { double d = FrequencyCurve.InterpolateLog(c, f) - mean; return d * d; });
+                    stds.Add(Math.Sqrt(var));
+                }
+                stds.Sort();
+                double avg = stds.Average(), p95 = stds[(int)Math.Min(stds.Count - 1, Math.Floor(stds.Count * .95))], mx = stds[^1];
+                parts.Add($"重戴一致性（历史 {n} 组）：100 Hz–8 kHz 逐点标准差 平均 {avg:0.00} dB · P95 {p95:0.00} dB · 最大 {mx:0.00} dB。");
+            }
+            catch (Exception ex) { parts.Add("重戴一致性计算失败：" + ex.Message); }
+        }
+        return string.Join("\n", parts);
     }
 
     private void OpenWavButton_Click(object sender, RoutedEventArgs e)

@@ -308,8 +308,191 @@ public sealed class SweepTimeAnalysis
     public int ImpulsePeakIndex { get; set; }
 }
 
+/// <summary>多次同位 M1 扫频相干平均后的时域分析结果。</summary>
+public sealed class AveragedTimeAnalysis
+{
+    public List<double> ImpulseResponse { get; set; } = new();
+    public int ImpulsePeakIndex { get; set; }
+    public List<CurvePoint> PhaseDegrees { get; set; } = new();
+    public List<CurvePoint> GroupDelayMs { get; set; } = new();
+    public DecayGrid Decay { get; set; } = new();
+    public int Count { get; set; }
+}
+
 public static class ResponseTimeAnalysis
 {
+    /// <summary>
+    /// 将多次同位 M1 脉冲响应对齐主峰并做相干平均（N 次可降低不相关底噪约 10·log10(N) dB），
+    /// 同时重算相位、群延迟与基础 CSD 网格。
+    /// </summary>
+    public static AveragedTimeAnalysis AverageAlignedImpulseResponses(
+        IReadOnlyList<(IReadOnlyList<double> Ir, int PeakIndex)> captures,
+        int sampleRate)
+    {
+        var valid = captures.Where(c => c.Ir != null && c.Ir.Count >= 64).ToList();
+        if (valid.Count == 0) return new AveragedTimeAnalysis();
+        if (sampleRate < 8000) sampleRate = 48000;
+
+        var refIr = valid[0].Ir;
+        int len = refIr.Count;
+        int refPeak = Math.Clamp(valid[0].PeakIndex, 0, len - 1);
+        var acc = new double[len];
+        int used = 0;
+
+        // 用于微调对齐的主峰窗口（峰前 64 点至峰后 192 点）
+        int wStart = Math.Max(0, refPeak - 64);
+        int wEnd = Math.Min(len - 1, refPeak + 192);
+        int maxFineShift = Math.Min(48, len / 8);
+
+        for (int idx = 0; idx < valid.Count; idx++)
+        {
+            var cur = valid[idx].Ir;
+            int curPeak = Math.Clamp(valid[idx].PeakIndex, 0, cur.Count - 1);
+            int baseShift = curPeak - refPeak; // cur[i + baseShift] aligns to ref[i]
+            int bestShift = baseShift;
+            bool invert = false;
+
+            if (idx > 0)
+            {
+                double bestAbsDot = -1.0;
+                for (int off = -maxFineShift; off <= maxFineShift; off++)
+                {
+                    int sh = baseShift + off;
+                    double dot = 0.0;
+                    for (int i = wStart; i <= wEnd; i++)
+                    {
+                        int j = i + sh;
+                        if (j < 0 || j >= cur.Count) continue;
+                        dot += refIr[i] * cur[j];
+                    }
+                    double absDot = Math.Abs(dot);
+                    if (absDot > bestAbsDot)
+                    {
+                        bestAbsDot = absDot;
+                        bestShift = sh;
+                        invert = dot < 0;
+                    }
+                }
+            }
+
+            double sign = invert ? -1.0 : 1.0;
+            for (int i = 0; i < len; i++)
+            {
+                int j = i + bestShift;
+                if (j >= 0 && j < cur.Count)
+                    acc[i] += cur[j] * sign;
+            }
+            used++;
+        }
+
+        double maxAbs = 0.0;
+        int peakIdx = refPeak;
+        for (int i = 0; i < len; i++)
+        {
+            acc[i] /= Math.Max(1, used);
+            double a = Math.Abs(acc[i]);
+            if (a > maxAbs) { maxAbs = a; peakIdx = i; }
+        }
+        if (maxAbs < 1e-15) maxAbs = 1.0;
+        var normIr = new List<double>(len);
+        for (int i = 0; i < len; i++) normIr.Add(acc[i] / maxAbs);
+
+        // 基于相干平均后的脉冲响应重算相位、群延迟与默认 STFT 网格
+        var spec = new Complex[len];
+        for (int i = 0; i < len; i++) spec[i] = new Complex(normIr[i], 0);
+        Fourier.Forward(spec, FourierOptions.Matlab);
+        int specHalf = len / 2;
+        double binHz = (double)sampleRate / len;
+        var grid = FrequencyCurve.CreateLogGrid();
+        int kLo = Math.Max(1, (int)Math.Ceiling(40 / binHz));
+        int kHi = Math.Min(specHalf - 2, (int)Math.Floor(Math.Min(16000, sampleRate * 0.42) / binHz));
+        var phPts = new List<CurvePoint>();
+        var gdPts = new List<CurvePoint>();
+        if (kHi > kLo + 8)
+        {
+            var phi = new double[kHi + 1];
+            double prev = 0;
+            for (int k = kLo; k <= kHi; k++)
+            {
+                double p = Math.Atan2(spec[k].Imaginary, spec[k].Real);
+                if (k > kLo) { while (p - prev > Math.PI) p -= 2 * Math.PI; while (p - prev < -Math.PI) p += 2 * Math.PI; }
+                else { prev = p; }
+                phi[k] = p; prev = p;
+            }
+            int oneK = Math.Clamp((int)Math.Round(1000 / binHz), kLo + 2, kHi - 2);
+            double phi1k = phi[oneK];
+            double dw = 2 * Math.PI * binHz;
+            var gd = new double[kHi + 1];
+            int gLo = kLo + 3, gHi = kHi - 3;
+            for (int k = gLo; k <= gHi; k++)
+            {
+                double sum = 0;
+                for (int j = -2; j <= 2; j++) sum += -(phi[k + j + 1] - phi[k + j - 1]) / (2 * dw);
+                gd[k] = sum / 5 * 1000;
+            }
+            double gd1k = gd[oneK];
+            foreach (double f in grid)
+            {
+                if (f < 100 || f > 10000) continue;
+                int k = Math.Clamp((int)Math.Round(f / binHz), gLo, gHi);
+                gdPts.Add(new CurvePoint(f, Math.Clamp(gd[k] - gd1k, -50, 50)));
+                phPts.Add(new CurvePoint(f, Math.Clamp((phi[k] - phi1k) * 180 / Math.PI, -3600, 3600)));
+            }
+        }
+
+        int frameLen = Math.Min(1024, len);
+        int hop = Math.Max(256, frameLen / 2);
+        int frames = Math.Max(1, Math.Min(32, (len - frameLen) / hop + 1));
+        var freqs = new List<double>();
+        for (int i = 0; i < 40; i++) freqs.Add(50 * Math.Pow(Math.Min(16000, sampleRate * 0.42) / 50.0, i / 39.0));
+        var times = new List<double>();
+        for (int fr = 0; fr < frames; fr++) times.Add((fr * hop + frameLen / 2 - peakIdx) * 1000.0 / sampleRate);
+        var frameMag = new List<double[]>();
+        for (int fr = 0; fr < frames; fr++)
+        {
+            var buf = new Complex[frameLen];
+            int start = fr * hop;
+            for (int i = 0; i < frameLen && start + i < len; i++)
+            {
+                double w = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * i / Math.Max(1, frameLen - 1));
+                buf[i] = new Complex(normIr[start + i] * w, 0);
+            }
+            Fourier.Forward(buf, FourierOptions.Matlab);
+            var row = new double[freqs.Count];
+            double fbin = (double)sampleRate / frameLen;
+            for (int j = 0; j < freqs.Count; j++)
+            {
+                int k = Math.Clamp((int)Math.Round(freqs[j] / fbin), 1, frameLen / 2 - 1);
+                row[j] = 20 * Math.Log10(Math.Max(1e-12, Complex.Abs(buf[k])));
+            }
+            frameMag.Add(row);
+        }
+        var levels = new List<List<double>>();
+        for (int j = 0; j < freqs.Count; j++)
+        {
+            double mx = double.NegativeInfinity;
+            for (int fr = 0; fr < frames; fr++) mx = Math.Max(mx, frameMag[fr][j]);
+            var row = new List<double>();
+            for (int fr = 0; fr < frames; fr++) row.Add(Math.Max(-60, frameMag[fr][j] - mx));
+            levels.Add(row);
+        }
+        var decay = new DecayGrid
+        {
+            FrequenciesHz = freqs, TimesMs = times, LevelsDb = levels, DynamicRangeDb = 60,
+            Method = $"M1 相干平均（{used} 次）"
+        };
+
+        return new AveragedTimeAnalysis
+        {
+            ImpulseResponse = normIr,
+            ImpulsePeakIndex = peakIdx,
+            PhaseDegrees = phPts,
+            GroupDelayMs = gdPts,
+            Decay = decay,
+            Count = used
+        };
+    }
+
     /// <summary>基于已反卷积的 gated IR 计算相位、群延迟、CSD 热图。仅对同设备 M1/同步扫频有相位意义。</summary>
     public static SweepTimeAnalysis AnalyzeFromCapturedSweep(double[] captured, double[] sweep, int sampleRate, double windowMs = 120)
     {

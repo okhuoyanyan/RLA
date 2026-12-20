@@ -65,6 +65,12 @@ public sealed class MeasurementResult
     /// <summary>M1 门控 120ms 脉冲响应（峰值归一，采样率=输出采样率）；与原始 WAV 一起用于复核。</summary>
     public List<double> ImpulseResponse { get; set; } = new();
     public int ImpulsePeakIndex { get; set; }
+    /// <summary>本次测量内部自动连测并相干平均的次数（M1 自动测量默认 3 次；单次/旧工程为 1）。</summary>
+    public int RepeatCount { get; set; } = 1;
+    /// <summary>同位连测（100 Hz–8 kHz）逐点离散度：未执行连测时为 -1。</summary>
+    public double RepeatStdMeanDb { get; set; } = -1;
+    public double RepeatStdP95Db { get; set; } = -1;
+    public double RepeatStdMaxDb { get; set; } = -1;
 }
 
 public sealed class CaptureTopologyResult
