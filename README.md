@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="exports/RL-Icons/RLA/RLA-192.png" width="96" height="96" alt="RLA Logo" />
+  <img src="src/EarLab.App/Assets/RLA-256.png" width="96" height="96" alt="RLA Logo" />
   <h1>RLA · 声学工作台（RL Acoustics）</h1>
   <p>Windows 本地全链路声学工作台：耳机测量与主观调音 · 2D/3D 房间摆位与声学体检 · 免测试模式虚拟声卡接管</p>
   <p>
