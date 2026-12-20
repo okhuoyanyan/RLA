@@ -1,0 +1,80 @@
+<Window x:Class="EarLab.App.Views.BlindTestWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="RLA · 等响 ABCD / ABX 盲听对比" Width="620" Height="495"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Style="{StaticResource DarkDialogStyle}">
+    <Grid Margin="22,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="ABCD 等响盲听对比 (ABX)" FontSize="20" FontWeight="Bold"/>
+            <TextBlock Text="切换 A / B / X 时会自动对齐 100 Hz–8 kHz 中频响度，避免大声误判；请使用本地试听条或 RLA 虚拟声卡播放音乐。" FontSize="12" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        </StackPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource SoftCardBorder}" Margin="0,12,0,0" Padding="12,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="对比方案 1" FontSize="11" Foreground="{StaticResource TextMuted}"/>
+                    <ComboBox x:Name="LeftSlotCombo" DisplayMemberPath="Label" Margin="0,4,0,0" SelectionChanged="SlotCombo_SelectionChanged"/>
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="VS" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Bottom" Margin="12,0,12,7"/>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="对比方案 2" FontSize="11" Foreground="{StaticResource TextMuted}"/>
+                    <ComboBox x:Name="RightSlotCombo" DisplayMemberPath="Label" Margin="0,4,0,0" SelectionChanged="SlotCombo_SelectionChanged"/>
+                </StackPanel>
+                <Button x:Name="RestartButton" Grid.Column="3" Style="{StaticResource GhostButton}" Content="重开 6 轮" VerticalAlignment="Bottom" Margin="12,0,0,0" Padding="10,6" Click="RestartButton_Click"/>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="2" Style="{StaticResource CardBorder}" Margin="0,12,0,0" Padding="18">
+            <StackPanel VerticalAlignment="Center">
+                <DockPanel Margin="0,0,0,12">
+                    <TextBlock x:Name="RoundText" Text="第 1 / 6 轮" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                    <TextBlock x:Name="ScoreText" DockPanel.Dock="Right" Text="已答 0 轮 · 命中 0" FontSize="12" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <TextBlock Text="点击下方按钮热切换试听，判断「神秘方案 X」究竟是 1 还是 2：" FontSize="12.5" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,12"/>
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="Listen1Button" Grid.Column="0" Style="{StaticResource PanelSoftButton}" Content="试听方案 1" Height="44" Margin="0,0,6,0" Click="Listen1Button_Click"/>
+                    <Button x:Name="Listen2Button" Grid.Column="1" Style="{StaticResource PanelSoftButton}" Content="试听方案 2" Height="44" Margin="3,0,3,0" Click="Listen2Button_Click"/>
+                    <Button x:Name="ListenXButton" Grid.Column="2" Style="{StaticResource PrimaryButton}" Content="试听神秘 X" Height="44" Margin="6,0,0,0" Click="ListenXButton_Click"/>
+                </Grid>
+                <Grid x:Name="GuessPanel">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="Guess1Button" Grid.Column="0" Style="{StaticResource GhostButton}" Content="X 是方案 1" Height="38" Margin="0,0,6,0" Click="Guess1Button_Click"/>
+                    <Button x:Name="Guess2Button" Grid.Column="1" Style="{StaticResource GhostButton}" Content="X 是方案 2" Height="38" Margin="6,0,0,0" Click="Guess2Button_Click"/>
+                </Grid>
+                <Border x:Name="SummaryCard" Style="{StaticResource SoftCardBorder}" Margin="0,12,0,0" Padding="12" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock x:Name="SummaryTitle" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource GreenBrush}"/>
+                        <TextBlock x:Name="SummaryBody" FontSize="12" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="关闭并还原原方案" Padding="14,7" Click="CloseButton_Click"/>
+            <TextBlock x:Name="PlayingStateText" Text="当前正在试听：—" FontSize="12" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+        </DockPanel>
+    </Grid>
+</Window>

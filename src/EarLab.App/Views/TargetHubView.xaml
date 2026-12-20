@@ -1,0 +1,79 @@
+<UserControl x:Class="EarLab.App.Views.TargetHubView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:EarLab.App.Controls"
+             mc:Ignorable="d" d:DesignHeight="850" d:DesignWidth="1300">
+    <Grid Margin="28,20,28,16">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <DockPanel Grid.Row="0">
+            <Button x:Name="BackButton" DockPanel.Dock="Right" Style="{StaticResource PanelGhostButton}" Content="← 返回" Padding="14,8" VerticalAlignment="Center" Click="BackButton_Click"/>
+            <StackPanel>
+                <TextBlock Text="调音目标" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="参考标准决定“往什么声音调”；耳机曲线库是具体某款耳机的专属 EQ 预置。两者都从这里选，右侧详情会随选择更新。" Style="{StaticResource PageSubtitle}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+        </DockPanel>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,13,0,0">
+            <Button x:Name="ReferenceTabButton" Style="{StaticResource PanelGhostButton}" Content="参考目标 · 56 条" Padding="15,8" Click="ReferenceTab_Click" FontWeight="SemiBold"/>
+            <Button x:Name="OpraTabButton" Style="{StaticResource PanelGhostButton}" Content="耳机曲线库 · OPRA 预置" Padding="15,8" Margin="8,0,0,0" Click="OpraTab_Click"/>
+        </StackPanel>
+
+        <Grid x:Name="ReferencePanel" Grid.Row="2" Margin="0,13,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="350"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Style="{StaticResource CardBorder}" Padding="12">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="参考标准" Style="{StaticResource SectionTitle}"/>
+                        <TextBox x:Name="RefSearchBox" Margin="0,9,0,0" ToolTip="搜索名称、类型或关键词"/>
+                        <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <ComboBox x:Name="RefGroupCombo" Grid.Column="0" DisplayMemberPath="Label"/>
+                            <TextBlock x:Name="RefCountText" Grid.Column="1" Style="{StaticResource CaptionText}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+                    <ListBox x:Name="RefList" Margin="0,9,0,0" VirtualizingStackPanel.IsVirtualizing="True" ScrollViewer.CanContentScroll="True">
+                        <ListBox.ItemTemplate><DataTemplate>
+                            <StackPanel Margin="2,2">
+                                <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding Group}" Foreground="{StaticResource TextMuted}" FontSize="10.5" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </DataTemplate></ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource CardBorder}" Padding="20,17">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <WrapPanel>
+                            <Border Background="#122B3C" BorderBrush="#24465E" BorderThickness="1" CornerRadius="10" Padding="9,3" Margin="0,0,7,0"><TextBlock x:Name="RefGroupText" Text="入耳参考" FontSize="11" Foreground="{StaticResource AccentBrush}"/></Border>
+                            <TextBlock x:Name="RefRigText" Text="" Style="{StaticResource CaptionText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="RefTitleText" FontSize="23" FontWeight="Bold" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="RefSummaryText" Style="{StaticResource MutedText}" FontSize="13.5" LineHeight="23" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        <Border Style="{StaticResource SoftCardBorder}" Padding="14,11" Margin="0,13,0,0">
+                            <StackPanel>
+                                <TextBlock Text="适合谁 / 什么时候选它" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                <TextBlock x:Name="RefFitText" Style="{StaticResource MutedText}" FontSize="12.5" LineHeight="21" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Background="#241D16" BorderBrush="#5C4527" BorderThickness="1" CornerRadius="8" Padding="14,11" Margin="0,9,0,0">
+                            <StackPanel>
+                                <TextBlock Text="注意与代价" FontSize="12.5" FontWeight="SemiBold" Foreground="#F4C759"/>
+                                <TextBlock x:Name="RefCautionText" Style="{StaticResource MutedText}" FontSize="12.5" LineHeight="21" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SoftCardBorder}" Padding="6" Margin="0,12,0,0">
+                            <controls:FrequencyChart x:Name="RefChart" Height="188" EmptyText="选择左侧参考目标查看曲线"/>
+                        </Border>
+                        <TextBlock x:Name="RefSourceText" Style="{StaticResource CaptionText}" Margin="2,8,0,0" TextWrapping="Wrap"/>
+                        <Button x:Name="ApplyTargetButton" Style="{StaticResource PrimaryButton}" Content="使用此标准开始自动调音" Padding="20,11" FontSize="14" HorizontalAlignment="Left" Margin="0,13,0,0" Click="ApplyTargetButton_Click"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <Border x:Name="OpraPanel" Grid.Row="2" Margin="0,13,0,0" Visibility="Collapsed" Style="{StaticResource CardBorder}" Padding="0">
+            <ContentControl x:Name="OpraHost"/>
+        </Border>
+    </Grid>
+</UserControl>

@@ -1,0 +1,108 @@
+<UserControl x:Class="EarLab.App.Views.MeasurementView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:EarLab.App.Controls"
+             mc:Ignorable="d" d:DesignHeight="820" d:DesignWidth="1220">
+    <Grid Margin="24,20,24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <DockPanel Grid.Row="0">
+            <Border x:Name="ModeBadge" DockPanel.Dock="Right" Background="#122B3C" BorderBrush="#2A526A" BorderThickness="1" CornerRadius="8" Padding="12,8" VerticalAlignment="Center">
+                <TextBlock x:Name="ModeBadgeText" Text="M1 同设备扫频" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+            </Border>
+            <StackPanel>
+                <TextBlock Text="手动测量" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="高级工具：需要时自己选设备、调幅度或重测；平时用「一键调音」即可。" Style="{StaticResource PageSubtitle}" Margin="0,5,0,0"/>
+            </StackPanel>
+        </DockPanel>
+        <Border Grid.Row="1" Style="{StaticResource CardBorder}" Padding="14,8" Margin="0,10,0,0">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="工程" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="项目" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBox x:Name="ProjectNameBox" Width="180" TextChanged="ProjectNameBox_TextChanged" ToolTip="项目名称"/>
+                <TextBlock Text="耳机" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="8,0,6,0"/>
+                <TextBox x:Name="HeadphoneBox" Width="150" TextChanged="ProjectNameBox_TextChanged" ToolTip="耳机名称（仅作标签）"/>
+                <Button x:Name="SaveAsButton" Style="{StaticResource PrimaryButton}" Content="保存工程…" Padding="12,6" Margin="10,0,0,0" Click="SaveAsButton_Click" ToolTip="把当前测量与调音保存为工程文件"/>
+                <Button x:Name="LoadButton" Style="{StaticResource GhostButton}" Content="载入工程…" Padding="12,6" Margin="6,0,0,0" Click="LoadButton_Click"/>
+                <Button x:Name="SaveLocalButton" Style="{StaticResource GhostButton}" Content="保存本机草稿" Padding="12,6" Margin="6,0,0,0" Click="SaveLocalButton_Click" ToolTip="立即写入本机自动保存位置"/>
+                <TextBlock x:Name="ProjectStatusText" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="10,0,0,0" MaxWidth="260" TextTrimming="CharacterEllipsis" ToolTip="上次自动保存位置：%LOCALAPPDATA%\EarLab\last_project.json"/>
+            </StackPanel>
+        </Border>
+        <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="15,13" Margin="0,10,0,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.1*"/>
+                    <ColumnDefinition Width="1.1*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,0">
+                    <TextBlock Text="输入 · 人工耳 / 双耳测量麦克风" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="InputCombo" DisplayMemberPath="Name" ToolTip="选择人工耳测量系统的采集设备；单声道与双声道输入都支持，软件按采集通道自动区分测量方式。"/>
+                </StackPanel>
+                <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,12,0">
+                    <TextBlock Text="输出 · 驱动耳机的 DAC / 耳放 / 声卡" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="OutputCombo" DisplayMemberPath="Name" ToolTip="可选任意 WASAPI 播放设备；用 4.4 mm 平衡耳机时优先直接选带平衡输出的 DAC。"/>
+                </StackPanel>
+                <Button Grid.Row="0" Grid.Column="2" Style="{StaticResource GhostButton}" Content="刷新设备" VerticalAlignment="Bottom" Margin="0,0,8,0" Click="RefreshButton_Click"/>
+                <Button Grid.Row="0" Grid.Column="3" Style="{StaticResource GhostButton}" Content="导入校准…" VerticalAlignment="Bottom" Click="ImportCalButton_Click"/>
+                <StackPanel Grid.Row="1" Grid.ColumnSpan="4" Orientation="Horizontal" Margin="0,11,0,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="CalText" Text="校准：未加载" Foreground="{StaticResource GoldBrush}" FontSize="12" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ModeDetailText" Text="" Foreground="{StaticResource TextMuted}" FontSize="11.5" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.ColumnSpan="4" Orientation="Horizontal" Margin="0,10,0,0" VerticalAlignment="Center">
+                    <Button x:Name="TestLevelButton" Style="{StaticResource SmallButton}" Content="试音 / 测输入电平" Click="TestLevelButton_Click" ToolTip="在所选输出播放约 1 秒的 1 kHz 低电平正弦，同时从人工耳输入采集；确认设备出声且输入有效。"/>
+                    <TextBlock x:Name="LevelText" Text="未试音。可先试音确认输出已出声、输入有信号。" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="560"/>
+                    <TextBlock Text="输出幅度" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="16,0,6,0" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="AmpCombo" Width="124" DisplayMemberPath="Label"/>
+                    <TextBlock Text="测量方式" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="12,0,6,0" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="ModeCombo" Width="124" DisplayMemberPath="Label"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+        <Grid Grid.Row="3" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="354"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Style="{StaticResource CardBorder}" Padding="10">
+                <controls:FrequencyChart x:Name="Chart" EmptyText="放入左耳塞，点右侧『开始测量』"/>
+            </Border>
+            <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                <Border Style="{StaticResource CardBorder}">
+                    <StackPanel>
+                        <TextBlock Text="本次测量" Style="{StaticResource SectionTitle}"/>
+                        <TextBlock x:Name="StepText" Text="① 放入左耳塞 → ② 换右耳塞" Style="{StaticResource MutedText}" Margin="0,8,0,0"/>
+                        <Button x:Name="StartButton" Style="{StaticResource PrimaryButton}" Content="开始测量：先左耳" Height="48" Margin="0,13,0,0" Click="StartButton_Click"/>
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Button x:Name="LeftOnlyButton" Grid.Column="0" Style="{StaticResource GhostButton}" Content="只测左耳" Click="LeftOnlyButton_Click"/>
+                            <Button x:Name="RightOnlyButton" Grid.Column="2" Style="{StaticResource GhostButton}" Content="只测右耳" Click="RightOnlyButton_Click"/>
+                        </Grid>
+                        <Button x:Name="GoTuneButton" Style="{StaticResource GhostButton}" Content="去调音与试听 →" Margin="0,8,0,0" Click="GoTuneButton_Click"/>
+                        <TextBlock x:Name="StatusText" Text="等待测量。" Style="{StaticResource MutedText}" Margin="0,11,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Text="质量检查" Style="{StaticResource SectionTitle}"/>
+                        <TextBlock x:Name="QualityText" Text="尚无测量结果。" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" Margin="0,9,0,0" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="WarningText" Text="削波、底噪、有效范围和校准缺失都会记在这里；不通过时曲线仍可查看，但会带警告。" Style="{StaticResource MutedText}" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock Style="{StaticResource CaptionText}" Margin="2,12,0,0" Text="校准文件按标准两列频率响应格式直接导入（测量值自动扣除第二列）。"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

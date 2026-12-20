@@ -1,0 +1,46 @@
+<Window x:Class="EarLab.App.Views.RlpImportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="导入到 RLP 播放器 · RLA" Width="600" Height="785" MinWidth="560" MinHeight="700"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResizeWithGrip"
+        Style="{StaticResource DarkDialogStyle}">
+    <Grid Margin="26,20,26,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="导入到 RLP 播放器" FontSize="24" FontWeight="Bold"/>
+            <TextBlock Text="把当前 RLA 调音写入 RLP 的 16 个 EQ 保存槽位之一，并载入它当前的 A–D 配置组。RLP 的程序和安装文件不会被改动。"
+                       FontSize="12.5" Foreground="#A8B9CC" TextWrapping="Wrap" Margin="0,7,0,0"/>
+        </StackPanel>
+        <Border Grid.Row="1" Background="#111D2C" BorderBrush="#28394D" BorderThickness="1" CornerRadius="5" Padding="12,8" Margin="0,14,0,0">
+            <TextBlock x:Name="ConnectionText" FontSize="12" Text="正在连接 RLP…" TextWrapping="Wrap"/>
+        </Border>
+        <CheckBox Grid.Row="2" x:Name="KeepOpenCheck" Visibility="Collapsed" Content="导入后保持窗口"/>
+        <StackPanel Grid.Row="3" Margin="0,13,0,0">
+            <TextBlock Text="RLP 的 16 个 EQ 槽位" FontSize="12.5" FontWeight="SemiBold"/>
+            <ListBox x:Name="SlotList" Height="222" Margin="0,7,0,0" Background="#111D2C" Foreground="#EDF4FC" BorderBrush="#28394D" BorderThickness="1"
+                     DisplayMemberPath="Display" Padding="4" ScrollViewer.HorizontalScrollBarVisibility="Disabled" FontSize="12.5"/>
+            <TextBlock Text="空位可直接覆盖；已有内容的槽位会在写入后被替换（需在 RLP 中先备份）。" FontSize="11" Foreground="#8EA3B8" Margin="0,6,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+        <StackPanel Grid.Row="4" Margin="0,12,0,0">
+            <TextBlock Text="预设名称（写入后可导入 RLP 的“加载 EQ”列表）" FontSize="12" Foreground="#B7C8DA"/>
+            <TextBox x:Name="NameBox" MaxLength="64" Margin="0,5,0,0" Padding="8,6" Background="#111D2C" Foreground="#EDF4FC" BorderBrush="#36506B" BorderThickness="1" FontSize="13" CaretBrush="#EDF4FC"/>
+            <TextBlock x:Name="SummaryText" FontSize="11.5" Foreground="#8EA3B8" Margin="0,9,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+        <Border Grid.Row="5" x:Name="MessageBorder" Background="#122132" BorderBrush="#2D4864" BorderThickness="1" CornerRadius="5" Padding="10,7" Margin="0,9,0,0" VerticalAlignment="Top">
+            <TextBlock x:Name="MessageText" FontSize="12" Foreground="#EFD18B" TextWrapping="Wrap"/>
+        </Border>
+        <Grid Grid.Row="6" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Button x:Name="RetryButton" Grid.Column="0" Content="重新检测 RLP" Padding="12,7" Background="#1B2E42" Foreground="#D9E7F5" BorderBrush="#37516D" BorderThickness="1" Click="RetryButton_Click" FontSize="12"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <Button x:Name="CancelButton" Content="取消" Padding="16,7" Margin="0,0,8,0" Background="#1B2E42" Foreground="#D9E7F5" BorderBrush="#37516D" BorderThickness="1" Click="CancelButton_Click" FontSize="12" IsCancel="True"/>
+                <Button x:Name="ImportButton" Content="导入并载入 RLP" Padding="18,7" Background="#1F6E78" Foreground="White" BorderBrush="#3994A0" BorderThickness="1" FontWeight="SemiBold" Click="ImportButton_Click" FontSize="12" IsDefault="True"/>
+            </StackPanel>
+        </Grid>
+        <TextBlock Grid.Row="7" Text="导入调用 RLP 自己的 /api/workbench/eqpresets 保存接口；两个程序均在本机运行，不经过网络。" FontSize="10.5" Foreground="#6F869D" Margin="0,10,0,0" TextWrapping="Wrap"/>
+    </Grid>
+</Window>

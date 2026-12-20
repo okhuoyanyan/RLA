@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RL — 测得准，听得真，读得懂</title>
+<meta name="description" content="RL 是一个专注音乐的平台：RLE 人工耳测量调音工作台、RLP 全平台 HiFi 播放器、RLM 中文古典音乐数据库。">
+<meta name="theme-color" content="#05070b">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RL">
+<meta property="og:title" content="RL — 测得准，听得真，读得懂">
+<meta property="og:description" content="RLE · RLP · RLM，从耳机测量、高保真播放到古典音乐知识。">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/rl.css?v=20261218a">
+</head>
+<body class="is-loading">
+
+<canvas class="field" id="field" aria-hidden="true"></canvas>
+<div class="orbs" aria-hidden="true"><i class="orb orb-rle"></i><i class="orb orb-rlp"></i><i class="orb orb-rlm"></i></div>
+<div class="cursor-light" id="cursorLight" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<div class="app" id="app">
+  <header class="top" data-in style="--d:.05s">
+    <a class="brand" href="./" aria-label="RL 首页">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <defs><linearGradient id="bmGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ad1ff"/><stop offset=".5" stop-color="#2fe3a4"/><stop offset="1" stop-color="#ff6a3d"/></linearGradient></defs>
+        <rect class="bm-frame" x="1.5" y="1.5" width="37" height="37" rx="11" pathLength="1"/>
+        <path class="bm-wave" d="M8 20h4l3-8 4 16 4-12 3 6h6" pathLength="1"/>
+      </svg>
+      <span class="brand-word">RL</span>
+      <span class="brand-sub">RAINLAIN · MUSIC</span>
+    </a>
+    <div class="top-status" aria-label="项目状态">
+      <span class="st" data-st="rle"><i></i>RLE 内测</span>
+      <span class="st" data-st="rlp"><i></i>RLP 已上线</span>
+      <span class="st" data-st="rlm"><i></i>RLM 已上线</span>
+    </div>
+  </header>
+
+  <section class="hero">
+    <p class="eyebrow" data-in style="--d:.15s"><span>MEASURE</span><b></b><span>PLAY</span><b></b><span>KNOW</span></p>
+    <h1 class="title">
+      <span class="line"><span style="--d:.25s">测得准，</span></span><span class="line"><span style="--d:.36s">听得真，</span></span><span class="line"><span style="--d:.47s"><em>读得懂。</em></span></span>
+    </h1>
+    <p class="lede" data-in style="--d:.6s">一个专注音乐的平台。三个项目，连起耳机测量、高保真播放与古典音乐知识的完整链路——仍在快速迭代。</p>
+  </section>
+
+  <main class="deck" id="deck">
+    <article class="card" data-key="rle" data-index="0" tabindex="0" role="button" aria-haspopup="dialog" aria-label="RLE 一体化测量校准调音工作台，打开入口" style="--d:.55s">
+      <div class="card-shell">
+        <span class="card-tint" aria-hidden="true"></span>
+        <span class="card-ring" aria-hidden="true"></span>
+        <span class="card-glare" aria-hidden="true"></span>
+        <div class="card-inner">
+          <div class="card-head"><span class="card-idx">01</span><span class="card-tag"><i></i>ALPHA</span></div>
+          <div class="card-glyph" data-glyph="rle" aria-hidden="true"></div>
+          <div class="card-text">
+            <p class="card-kicker">MEASURE · CALIBRATE · TUNE</p>
+            <h2 class="card-name">RLE</h2>
+            <p class="card-title">一体化测量 · 校准 · 调音<br>虚拟声卡接管工作台</p>
+          </div>
+          <div class="card-foot"><span class="card-plat">Windows</span><span class="card-go">打开<b aria-hidden="true">→</b></span></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="card" data-key="rlp" data-index="1" tabindex="0" role="button" aria-haspopup="dialog" aria-label="RLP 全平台 HiFi 播放器，打开入口" style="--d:.67s">
+      <div class="card-shell">
+        <span class="card-tint" aria-hidden="true"></span>
+        <span class="card-ring" aria-hidden="true"></span>
+        <span class="card-glare" aria-hidden="true"></span>
+        <div class="card-inner">
+          <div class="card-head"><span class="card-idx">02</span><span class="card-tag"><i></i>LIVE</span></div>
+          <div class="card-glyph" data-glyph="rlp" aria-hidden="true"></div>
+          <div class="card-text">
+            <p class="card-kicker">LISTEN · MASTER · ANYWHERE</p>
+            <h2 class="card-name">RLP</h2>
+            <p class="card-title">全平台 HiFi 播放器<br>聆听模式 / 专业模式</p>
+          </div>
+          <div class="card-foot"><span class="card-plat">Windows · macOS · Android</span><span class="card-go">打开<b aria-hidden="true">→</b></span></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="card" data-key="rlm" data-index="2" tabindex="0" role="button" aria-haspopup="dialog" aria-label="RLM 专业音频数据库，打开入口" style="--d:.79s">
+      <div class="card-shell">
+        <span class="card-tint" aria-hidden="true"></span>
+        <span class="card-ring" aria-hidden="true"></span>
+        <span class="card-glare" aria-hidden="true"></span>
+        <div class="card-inner">
+          <div class="card-head"><span class="card-idx">03</span><span class="card-tag"><i></i>LIVE</span></div>
+          <div class="card-glyph" data-glyph="rlm" aria-hidden="true"></div>
+          <div class="card-text">
+            <p class="card-kicker">READ · TRACE · KNOW</p>
+            <h2 class="card-name">RLM</h2>
+            <p class="card-title">专业音频数据库<br>中文古典音乐档案</p>
+          </div>
+          <div class="card-foot"><span class="card-plat">Web</span><span class="card-go">打开<b aria-hidden="true">→</b></span></div>
+        </div>
+      </div>
+    </article>
+  </main>
+
+  <footer class="bottom" data-in style="--d:.9s">
+    <span class="copy">© 2026 RainLain</span>
+    <span class="hint"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 打开项目 <i></i> <kbd>Esc</kbd> 返回</span>
+    <span class="sig">MADE FOR MUSIC</span>
+  </footer>
+</div>
+
+<!-- 项目入口面板（由卡片展开） -->
+<div class="sheet" id="sheet" aria-hidden="true">
+  <div class="sheet-scrim" data-close></div>
+  <div class="sheet-bg" id="sheetBg"><span class="sheet-bg-tint"></span><span class="sheet-bg-ring"></span></div>
+  <section class="sheet-panel" id="sheetPanel" role="dialog" aria-modal="true" aria-labelledby="sheetName">
+    <div class="sheet-grid">
+      <div class="sheet-visual">
+        <span class="sheet-ghost" id="sheetGhost" aria-hidden="true"></span>
+        <div class="sheet-glyph" id="sheetGlyph" aria-hidden="true"></div>
+      </div>
+      <div class="sheet-content">
+        <div class="sheet-meta rv"><span class="sheet-idx" id="sheetIdx"></span><span class="sheet-status" id="sheetStatus"></span></div>
+        <h2 class="sheet-name rv" id="sheetName"></h2>
+        <p class="sheet-sub rv" id="sheetSub"></p>
+        <p class="sheet-desc rv" id="sheetDesc"></p>
+        <ul class="sheet-feats" id="sheetFeats"></ul>
+        <div class="sheet-plat rv" id="sheetPlat"></div>
+        <div class="sheet-actions" id="sheetActions"></div>
+      </div>
+    </div>
+    <button class="sheet-close" type="button" data-close aria-label="关闭"><span></span><span></span></button>
+  </section>
+</div>
+
+<div class="warp" id="warp" aria-hidden="true"><div class="warp-label"><span class="warp-k" id="warpK"></span><span class="warp-t" id="warpT"></span></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<noscript>
+  <style>.is-loading .card,.is-loading [data-in],.is-loading .title .line>span{opacity:1!important;transform:none!important;filter:none!important}</style>
+  <div class="noscript-links">
+    <a href="https://rlplayer.rainlain.com/#listen/0">RLP 详情</a>
+    <a href="https://rlplayer.rainlain.com/download.html">RLP 下载</a>
+    <a href="https://rlmusic.rainlain.com/#/">RLM 数据库</a>
+  </div>
+</noscript>
+
+<script src="assets/rl.js?v=20261218a" defer></script>
+</body>
+</html>

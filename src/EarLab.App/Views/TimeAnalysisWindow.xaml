@@ -1,0 +1,48 @@
+<Window x:Class="EarLab.App.Views.TimeAnalysisWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:EarLab.App.Controls"
+        Title="时域 / CSD 分析 · RLA" Width="1080" Height="900" MinWidth="840" MinHeight="650"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResizeWithGrip"
+        Style="{StaticResource DarkDialogStyle}">
+    <Grid Margin="24,18,24,16">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="时域 / CSD 分析（2D 热图优先）" FontSize="24" FontWeight="Bold"/>
+            <TextBlock Text="“3D”是频率×时间×电平，不是空间声场。只对同设备 M1 扫频有相位/时域意义；M2 粉噪只给幅频。" FontSize="12" Foreground="#A8B9CC" Margin="0,6,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,12,0,0">
+            <TextBlock Text="查看耳别" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
+            <ComboBox x:Name="SideCombo" Width="160" Margin="8,0,0,0" SelectionChanged="SideCombo_SelectionChanged"/>
+            <TextBlock x:Name="HeaderInfoText" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center" Margin="14,0,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+        <ScrollViewer Grid.Row="2" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <Border Background="#0F2132" BorderBrush="#2A4D6A" BorderThickness="1" CornerRadius="8" Padding="10">
+                    <StackPanel>
+                        <TextBlock Text="CSD / 时频衰减热图（相对每个频率的峰值；默认俯视 2D 热图）" FontSize="12" FontWeight="SemiBold" Foreground="#C7D8EA" Margin="4,2,4,6"/>
+                        <controls:DecayHeatmap x:Name="Heatmap" Height="310"/>
+                        <TextBlock Text="窗口/步进：M1 扫频反卷积，gated IR 120ms，STFT 1024 Hann / hop 512，频点 40 个（50 Hz–16 kHz）。低频时间分辨率有限；0=脉冲峰附近；-60 dB 以下截断。热图是耳模拟器参考点压力衰减，不等于空间混响或定位。" FontSize="10.5" Foreground="#7F95AD" Margin="4,5,4,1" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+                <Border Background="#0F2132" BorderBrush="#2A4D6A" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
+                    <StackPanel>
+                        <TextBlock Text="群延迟（ms，相对 1 kHz；受平滑/相位参考影响）" FontSize="12" FontWeight="SemiBold" Foreground="#C7D8EA" Margin="4,2,4,0"/>
+                        <controls:FrequencyChart x:Name="GroupDelayChart" Height="230" EmptyText="M1 扫频才有时域相位数据"/>
+                    </StackPanel>
+                </Border>
+                <Border Background="#0D1928" BorderBrush="#263B53" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">
+                    <StackPanel>
+                        <TextBlock Text="证据与不确定度" FontSize="12" FontWeight="SemiBold" Foreground="#CDDDED"/>
+                        <TextBlock x:Name="DetailsText" FontSize="11.5" Foreground="#AFC3D6" TextWrapping="Wrap" LineHeight="19" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+        <DockPanel Grid.Row="3" Margin="0,10,0,0">
+            <Button x:Name="OpenWavButton" DockPanel.Dock="Left" Content="打开原始采集 WAV…" Padding="12,7" Click="OpenWavButton_Click"/>
+            <Button x:Name="CloseButton" DockPanel.Dock="Right" Content="关闭" Padding="16,8" Click="CloseButton_Click"/>
+            <TextBlock x:Name="StatusText" Margin="12,0" VerticalAlignment="Center" FontSize="11.5" Foreground="#8FA6BD" TextWrapping="Wrap"/>
+        </DockPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,273 @@
+<UserControl x:Class="EarLab.App.Views.HomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:EarLab.App.Controls"
+             mc:Ignorable="d" d:DesignHeight="850" d:DesignWidth="1360">
+    <Grid Margin="22,12,22,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="420"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- 顶栏：左上 ABCD 即时自动保存对比槽 + 等响/盲听；右上设备 -->
+        <Grid Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="耳机工作台" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,12,0">
+                <Button x:Name="Abcd0Button" Tag="0" Click="AbcdSlotButton_Click" MinWidth="104" MaxWidth="138" Height="44" FontSize="11.5" Padding="10,4" Margin="0,0,5,0" ToolTip="A 方案（即时自动保存）· 右键可重命名/复制/重置">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="重命名…" Tag="0" Click="AbcdMenuRename_Click"/>
+                            <MenuItem Header="复制到 B" Tag="0->1" Click="AbcdMenuCopy_Click"/>
+                            <MenuItem Header="复制到 C" Tag="0->2" Click="AbcdMenuCopy_Click"/>
+                            <MenuItem Header="复制到 D" Tag="0->3" Click="AbcdMenuCopy_Click"/>
+                            <Separator/>
+                            <MenuItem Header="清空该槽" Tag="0" Click="AbcdMenuClear_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+                <Button x:Name="Abcd1Button" Tag="1" Click="AbcdSlotButton_Click" MinWidth="104" MaxWidth="138" Height="44" FontSize="11.5" Padding="10,4" Margin="0,0,5,0" ToolTip="B 方案（即时自动保存）· 右键可重命名/复制/重置">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="重命名…" Tag="1" Click="AbcdMenuRename_Click"/>
+                            <MenuItem Header="复制到 A" Tag="1->0" Click="AbcdMenuCopy_Click"/>
+                            <MenuItem Header="复制到 C" Tag="1->2" Click="AbcdMenuCopy_Click"/>
+                            <MenuItem Header="复制到 D" Tag="1->3" Click="AbcdMenuCopy_Click"/>
+                            <Separator/>
+                            <MenuItem Header="清空该槽" Tag="1" Click="AbcdMenuClear_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+                <Button x:Name="Abcd2Button" Tag="2" Click="AbcdSlotButton_Click" MinWidth="104" MaxWidth="138" Height="44" FontSize="11.5" Padding="10,4" Margin="0,0,5,0" ToolTip="C 方案（即时自动保存）· 右键可重命名/复制/重置">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="重命名…" Tag="2" Click="AbcdMenuRename_Click"/>
+                            <MenuItem Header="复制到 A" Tag="2->0" Click="AbcdMenuCopy_Click"/>
+                            <MenuItem Header="复制到 B" Tag="2->1" Click="AbcdMenuCopy_Click"/>
+                            <MenuItem Header="复制到 D" Tag="2->3" Click="AbcdMenuCopy_Click"/>
+                            <Separator/>
+                            <MenuItem Header="清空该槽" Tag="2" Click="AbcdMenuClear_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+                <Button x:Name="Abcd3Button" Tag="3" Click="AbcdSlotButton_Click" MinWidth="104" MaxWidth="138" Height="44" FontSize="11.5" Padding="10,4" Margin="0,0,8,0" ToolTip="D 方案（即时自动保存）· 右键可重命名/复制/重置">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="重命名…" Tag="3" Click="AbcdMenuRename_Click"/>
+                            <MenuItem Header="复制到 A" Tag="3->0" Click="AbcdMenuCopy_Click"/>
+                            <MenuItem Header="复制到 B" Tag="3->1" Click="AbcdMenuCopy_Click"/>
+                            <MenuItem Header="复制到 C" Tag="3->2" Click="AbcdMenuCopy_Click"/>
+                            <Separator/>
+                            <MenuItem Header="清空该槽" Tag="3" Click="AbcdMenuClear_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+                <CheckBox x:Name="LoudnessMatchCheck" Content="等响对比" IsChecked="True" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondary}" Margin="2,0,8,0" Checked="LoudnessMatchCheck_Changed" Unchecked="LoudnessMatchCheck_Changed" ToolTip="切换 A/B/C/D 时自动对齐中频响度，避免大声误判好听"/>
+                <Button x:Name="BlindTestButton" Style="{StaticResource PanelGhostButton}" Content="ABX 盲听" Height="32" FontSize="11.5" Padding="10,3" Click="BlindTestButton_Click" ToolTip="打开 ABCD 盲听对比测试（需至少两个已存方案）"/>
+                <TextBlock x:Name="AbcdStatusText" Visibility="Collapsed"/>
+            </StackPanel>
+            <Border Grid.Column="2" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="1" CornerRadius="10" Padding="12,7" VerticalAlignment="Center" Width="356">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Ellipse Grid.Column="0" Width="8" Height="8" Fill="{StaticResource GreenBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" x:Name="DeviceLine" Text="正在检查设备…" FontSize="12" Foreground="{StaticResource TextPrimary}" Margin="8,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                        <Button Grid.Column="2" x:Name="ChangeDeviceButton" Style="{StaticResource SmallButton}" Content="硬件设置" Padding="9,2" MinHeight="24" Click="ChangeDeviceButton_Click" ToolTip="选择耳机输出声卡、采集人工耳/麦克风并导入校准文件"/>
+                    </Grid>
+                    <TextBlock Grid.Row="1" x:Name="DeviceState" Text="" FontSize="10.5" Foreground="{StaticResource TextMuted}" Margin="16,2,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 操作条：项目管理下拉 + 撤销/重做 + 测量/专家工具 -->
+        <Border Grid.Row="1" Grid.ColumnSpan="2" Background="#0E1A29" BorderBrush="#24384E" BorderThickness="1" CornerRadius="9" Padding="8,6" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="项目" FontSize="12" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="4,0,7,0"/>
+                    <TextBox x:Name="ProjectNameBox" Width="210" Height="30" VerticalContentAlignment="Center" Padding="8,2" FontSize="12.5" Background="#0B1624" Foreground="{StaticResource TextPrimary}" BorderBrush="#2A4058" BorderThickness="1" LostFocus="ProjectNameBox_LostFocus" KeyDown="ProjectNameBox_KeyDown" ToolTip="直接输入项目名称，回车或失焦后自动保存"/>
+                    <Button x:Name="ProjectMenuButton" Style="{StaticResource PanelGhostButton}" Content="项目文件 ▾" Height="30" FontSize="12" Padding="10,3" Margin="6,0,0,0" Click="ProjectMenuButton_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="ProjectFileContextMenu">
+                                <MenuItem Header="新建项目" Click="NewProjectButton_Click"/>
+                                <MenuItem Header="保存项目到文件…" Click="SaveProjectButton_Click"/>
+                                <MenuItem Header="读取项目文件…" Click="LoadProjectButton_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button x:Name="UndoButton" Style="{StaticResource PanelGhostButton}" Content="↶ 撤销" Height="30" FontSize="12" Padding="9,3" Margin="10,0,0,0" Click="UndoButton_Click" ToolTip="撤销上一步调音修改 (Ctrl+Z)"/>
+                    <Button x:Name="RedoButton" Style="{StaticResource PanelGhostButton}" Content="↷ 重做" Height="30" FontSize="12" Padding="9,3" Margin="4,0,0,0" Click="RedoButton_Click" ToolTip="重做已撤销的修改 (Ctrl+Y)"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="ApplyVirtualCardButton" Style="{StaticResource PanelGhostButton}" Content="应用到虚拟声卡" Height="30" FontSize="12" Padding="10,3" Margin="0,0,6,0" Click="ApplyVirtualCardButton_Click" ToolTip="启用并同步当前耳机方案至 RLA 虚拟声卡接管系统音频"/>
+                    <Button x:Name="TopExportMenuButton" Style="{StaticResource PanelGhostButton}" Content="导出 ▾" Height="30" FontSize="12" Padding="10,3" Margin="0,0,6,0" Click="TopExportMenuButton_Click" ToolTip="导出 Equalizer APO、写入 RLP 16组 EQ 或导出频响 CSV">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="TopExportContextMenu">
+                                <MenuItem Header="导出 Equalizer APO (.txt)…" Click="ExportApoButton_Click"/>
+                                <MenuItem Header="写入 RLP 16组 EQ…" Click="ImportRlpButton_Click"/>
+                                <Separator/>
+                                <MenuItem Header="导出频响曲线 CSV…" Click="ExportCsvButton_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button x:Name="SealCheckButton" Style="{StaticResource PanelGhostButton}" Content="气密性预检" Height="30" FontSize="12" Padding="9,3" Click="SealCheckButton_Click" ToolTip="播放 1 秒 60Hz+1kHz 测试音，检查耳塞是否佩戴密封"/>
+                    <Button x:Name="ManualMeasureButton" Style="{StaticResource PanelGhostButton}" Content="手动测量" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="ManualMeasureButton_Click" ToolTip="打开专家抽屉：设备、手动测量与校准"/>
+                    <Button x:Name="ExpertEqButton" Style="{StaticResource PanelGhostButton}" Content="专业 PEQ" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="ExpertEqButton_Click" ToolTip="打开专家抽屉：20 段 PEQ 与图上拖动"/>
+                    <Button x:Name="TimeAnalysisButton" Style="{StaticResource PanelGhostButton}" Content="时域 / CSD" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="TimeAnalysisButton_Click" ToolTip="查看 M1 群延迟、CSD 热图和原始 WAV"/>
+                    <Button x:Name="ReportButton" Style="{StaticResource PanelGhostButton}" Content="检测报告" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="ReportButton_Click" ToolTip="打开基于原机实测曲线的客观耳机检测测评报告（非调音后曲线）"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 左侧：主图 + 引导流程 -->
+        <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource CardBorder}" Padding="14">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" Margin="4,2,4,4">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0">
+                        <CheckBox x:Name="StereoMatchCheck" DockPanel.Dock="Right" Content="左右独立修正" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource TextSecondary}" Checked="StereoMatchCheck_Changed" Unchecked="StereoMatchCheck_Changed" ToolTip="分别拟合左耳与右耳频响并自动校准双耳平衡（需完成左右双耳测量）"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="声音曲线" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="调音目标" FontSize="11.5" Foreground="{StaticResource TextMuted}" Margin="16,0,7,0" VerticalAlignment="Center"/>
+                            <Button x:Name="TargetPickerButton" Style="{StaticResource PanelGhostButton}" Content="选择调音目标…" MinWidth="230" MaxWidth="340" Height="32" Padding="10,4" Click="TargetPickerButton_Click"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <WrapPanel x:Name="LegendPanel" Grid.Row="1" Margin="0,7,0,0">
+                        <TextBlock Text="显示" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <CheckBox x:Name="ShowTargetCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="标准目标" Foreground="#F4C759" FontSize="11.5"/></CheckBox>
+                        <CheckBox x:Name="ShowEffectiveTargetCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="听感后目标" Foreground="#FFAE52" FontSize="11.5"/></CheckBox>
+                        <CheckBox x:Name="ShowLeftCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="左耳" Foreground="#5DB7FF" FontSize="11.5"/></CheckBox>
+                        <CheckBox x:Name="ShowRightCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="右耳" Foreground="#FF8A80" FontSize="11.5"/></CheckBox>
+                        <CheckBox x:Name="ShowAvgCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="平均" Foreground="#F2F6FC" FontSize="11.5"/></CheckBox>
+                        <CheckBox x:Name="ShowPredCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="调音后（实时预测）" Foreground="#6FE3A1" FontSize="11.5"/></CheckBox>
+                    </WrapPanel>
+                </Grid>
+                <controls:FrequencyChart x:Name="Chart" Grid.Row="1" EmptyText="拖动右侧听感拉条即可预览曲线变化；完成测量后可看耳机实测对比"/>
+
+                <Border Grid.Row="2" Style="{StaticResource SoftCardBorder}" Padding="12,9" Margin="0,9,0,0">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="StepPill" Background="#122B3C" BorderBrush="#24465E" BorderThickness="1" CornerRadius="10" Padding="8,3" VerticalAlignment="Center">
+                                        <TextBlock x:Name="StepText" Text="" FontSize="11" Foreground="{StaticResource AccentBrush}"/>
+                                    </Border>
+                                    <TextBlock x:Name="HeadlineText" Text="先测左耳" FontSize="16" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock x:Name="InstructionText" Text="" FontSize="11.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                <Border x:Name="ProgressBorder" Style="{StaticResource SoftCardBorder}" Padding="9" Margin="0,6,0,0" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <ProgressBar x:Name="ProgressBar" Height="4" Minimum="0" Maximum="100" IsIndeterminate="True" Foreground="{StaticResource AccentBrush}" Background="#1C3048" BorderThickness="0"/>
+                                        <TextBlock x:Name="ProgressText" Text="正在准备…" FontSize="11.5" Foreground="{StaticResource TextSecondary}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                            <Button x:Name="PrimaryButton" Grid.Column="1" Style="{StaticResource PrimaryButton}" Content="开始测量" Height="40" MinWidth="150" FontSize="14.5" Padding="15,6" Margin="12,0,0,0" Click="PrimaryButton_Click"/>
+                            <Button x:Name="SecondaryButton" Grid.Column="2" Style="{StaticResource GhostButton}" Content="只保留左耳" Height="40" FontSize="12" Padding="10,6" Margin="8,0,0,0" Visibility="Collapsed" Click="SecondaryButton_Click"/>
+                        </Grid>
+
+                        <Border x:Name="ErrorCard" Background="#2A1B22" BorderBrush="#5B2E37" BorderThickness="1" CornerRadius="7" Padding="9,6" Margin="0,7,0,0" Visibility="Collapsed">
+                            <TextBlock x:Name="ErrorText" FontSize="11.5" Foreground="#FFC2C9" TextWrapping="Wrap"/>
+                        </Border>
+                        <Border x:Name="ResultCard" Style="{StaticResource SoftCardBorder}" Padding="10,7" Margin="0,7,0,0" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="ResultTitleText" Text="自动调音完成" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource GreenBrush}"/>
+                                <TextBlock x:Name="ResultBodyText" FontSize="11.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                <TextBlock x:Name="ResultFootText" FontSize="10.5" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="ExportStatusText" Style="{StaticResource MutedText}" Margin="0,6,0,0" FontSize="11" Visibility="Collapsed"/>
+                        <WrapPanel x:Name="CompletedActionsPanel" Margin="0,7,0,0" Visibility="Collapsed">
+                            <Button x:Name="RefitButton" Style="{StaticResource PanelSoftButton}" Content="按当前目标重新拟合" Height="32" FontSize="12" Padding="11,4" Click="RefitButton_Click" ToolTip="按当前目标与双耳设置重新自动拟合并实测校验"/>
+                            <Button x:Name="RepeatButton" Style="{StaticResource PanelGhostButton}" Content="重新测量" Height="32" FontSize="12" Padding="10,4" Margin="6,0,0,0" Click="RepeatButton_Click"/>
+                            <Button x:Name="ExportMenuButton" Style="{StaticResource PanelGhostButton}" Content="导出 / 同步 ▾" Height="32" FontSize="12" Padding="11,4" Margin="6,0,0,0" Click="ExportMenuButton_Click">
+                                <Button.ContextMenu>
+                                    <ContextMenu x:Name="ExportContextMenu">
+                                        <MenuItem Header="导出 Equalizer APO (.txt)…" Click="ExportApoButton_Click"/>
+                                        <MenuItem Header="导出频率响应曲线 (.csv)…" Click="ExportCsvButton_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="同步导出到 RLP 播放器…" Click="ImportRlpButton_Click"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- 右侧：Sound On Sound 全量傻瓜听感调音台（所拉即所见、所拉即所听） -->
+        <Border Grid.Row="2" Grid.Column="1" Style="{StaticResource CardBorder}" Margin="14,0,0,0" Padding="14,12,12,12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- 标题 + 同步状态 -->
+                <DockPanel Grid.Row="0" Margin="2,0,2,6">
+                    <TextBlock Text="听感调音台" FontSize="18" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="ToneSliderDirtyText" DockPanel.Dock="Right" FontSize="11" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextAlignment="Right"/>
+                </DockPanel>
+
+                <!-- 组联调（编组同步推子） -->
+                <Border Grid.Row="1" Background="#0D1A2B" BorderBrush="#20344D" BorderThickness="1" CornerRadius="8" Padding="9,6" Margin="0,0,0,8">
+                    <Expander x:Name="GroupGangExpander" IsExpanded="True" BorderThickness="0" Background="Transparent" Foreground="{StaticResource TextPrimary}">
+                        <Expander.Header>
+                            <DockPanel LastChildFill="False">
+                                <TextBlock Text="组联调（编组总控）" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="  · 拖动可同步调节整组乐器" FontSize="10.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Expander.Header>
+                        <StackPanel x:Name="GroupGangPanel" Margin="2,6,2,2"/>
+                    </Expander>
+                </Border>
+
+                <!-- 乐器分类标签 + 搜索 -->
+                <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                    <WrapPanel x:Name="GroupFilterPanel" Margin="0,0,0,6"/>
+                    <Grid>
+                        <TextBox x:Name="ToneSearchBox" Height="28" FontSize="12" Padding="8,2" TextChanged="ToneSearchBox_TextChanged" ToolTip="输入乐器或听感词过滤，例如：人声、齿音、底鼓、钢琴、亮度"/>
+                        <TextBlock x:Name="ToneSearchPlaceholder" Text="搜索乐器或听感（如：齿音、底鼓、钢琴、木吉他…）" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="10,0,0,0" IsHitTestVisible="False"/>
+                    </Grid>
+                </StackPanel>
+
+                <!-- 乐器/人声多维卡片滚动区 -->
+                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="ToneSliderPanel" Margin="0,0,4,0"/>
+                </ScrollViewer>
+
+                <!-- 底部动作 -->
+                <StackPanel Grid.Row="4" Margin="0,8,0,0">
+                    <TextBlock x:Name="ToneSliderStatusText" FontSize="11" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="2,0,2,5"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Button x:Name="ApplyToneSlidersButton" Grid.Column="0" Style="{StaticResource PrimaryButton}" Content="实测校验当前听感" Height="36" FontSize="13" Padding="12,4" Click="ApplyToneSlidersButton_Click" ToolTip="拖动时波形与声音已实时同步；点此将把当前 EQ 加到测试信号上用人工耳复测确认"/>
+                        <Button x:Name="ResetToneSlidersButton" Grid.Column="1" Style="{StaticResource GhostButton}" Content="全部归零" Height="36" FontSize="12" Padding="12,4" Margin="6,0,0,0" Click="ResetToneSlidersButton_Click"/>
+                    </Grid>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

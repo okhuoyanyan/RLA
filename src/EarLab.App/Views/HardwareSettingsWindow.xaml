@@ -1,0 +1,91 @@
+<Window x:Class="EarLab.App.Views.HardwareSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="硬件、校准与声道自检"
+        Width="560" Height="610" MinWidth="500" MinHeight="440"
+        WindowStyle="None" ResizeMode="CanResizeWithGrip"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgRoot}"
+        Foreground="{StaticResource TextPrimary}">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Border BorderBrush="#243850" BorderThickness="1" Background="{StaticResource BgRoot}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="40"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- 统一深海军蓝标题栏（与主窗口无缝融合，无灰框无白图标） -->
+            <Border Grid.Row="0" Background="#0C1422" BorderBrush="#1C2E46" BorderThickness="0,0,0,1" MouseLeftButtonDown="Header_MouseDown">
+                <DockPanel Margin="16,0,8,0">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource CaptionCloseButtonStyle}" Width="34" Height="30" Content="✕" FontSize="12" Click="Close_Click" VerticalAlignment="Center"/>
+                    <TextBlock Text="硬件、校准与声道设置" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}"/>
+                </DockPanel>
+            </Border>
+
+            <!-- 可滚动内容区：确保任意分辨率下 100% 不被裁切 -->
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,14,18,10">
+                <StackPanel>
+                    <TextBlock x:Name="SubtitleText" Text="" FontSize="11.5" Foreground="{StaticResource TextMuted}" Margin="0,0,0,12" TextWrapping="Wrap"/>
+
+                    <!-- 1. 输出设备 -->
+                    <Border Style="{StaticResource SoftCardBorder}" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="1. 播放 / 输出设备（DAC、耳放或功放声卡）" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                            <ComboBox x:Name="OutputCombo" Height="32" DisplayMemberPath="Name" FontSize="12.5" SelectionChanged="OutputCombo_SelectionChanged"/>
+                            <TextBlock x:Name="OutputMetaText" Text="" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="2,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 2. 输入设备 -->
+                    <Border Style="{StaticResource SoftCardBorder}" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="2. 测量输入设备（人工耳 / UMIK-1 等测量麦）" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                            <ComboBox x:Name="InputCombo" Height="32" DisplayMemberPath="Name" FontSize="12.5" SelectionChanged="InputCombo_SelectionChanged"/>
+                            <TextBlock x:Name="InputMetaText" Text="" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="2,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 3. 校准文件 -->
+                    <Border Style="{StaticResource SoftCardBorder}" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="3. 麦克风 / 耦合器校准文件（.txt / .cal）" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Style="{StaticResource PanelGhostButton}" Content="导入校准文件…" MinHeight="30" Padding="10,4" FontSize="12" Margin="6,0,0,0" Click="ImportCal_Click"/>
+                                    <Button Style="{StaticResource SmallButton}" Content="清除" MinHeight="30" Padding="10,4" FontSize="12" Margin="6,0,0,0" Click="ClearCal_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="CalStatusText" Text="未加载校准文件" FontSize="12" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <TextBlock Text="耳机人工耳使用耦合器校准文件；音响建议使用 90° 朝天垂直校准文件。" FontSize="10.5" Foreground="{StaticResource TextMuted}" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 4. 仅音响模式显示：声卡接线模式与点名发声自检（统一收口，主界面不重复！） -->
+                    <Border x:Name="SpeakerWiringCard" Style="{StaticResource SoftCardBorder}" Visibility="Collapsed">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="依次点名" Padding="9,2" MinHeight="24" Click="TestAllChannels_Click"/>
+                                <TextBlock x:Name="SpeakerWiringTitle" Text="4. 声道接线与发声自检" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <ComboBox x:Name="WiringCombo" Height="30" FontSize="12" Margin="0,0,0,8" SelectionChanged="WiringCombo_SelectionChanged"/>
+                            <UniformGrid x:Name="ChannelTestGrid" Columns="3"/>
+                            <TextBlock x:Name="TestToneStatusText" Text="点任意声道按钮播放温和测试音，核对物理音箱接线。" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 底部操作栏 -->
+            <Border Grid.Row="2" Background="#0C1422" BorderBrush="#1C2E46" BorderThickness="0,1,0,0" Padding="18,10">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Style="{StaticResource PanelGhostButton}" Content="取消" Width="84" MinHeight="34" IsCancel="True" Margin="0,0,8,0"/>
+                    <Button Style="{StaticResource PrimaryButton}" Content="保存并应用" Width="118" MinHeight="34" IsDefault="True" Click="Save_Click"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

@@ -1,0 +1,153 @@
+<UserControl x:Class="EarLab.App.Views.TuningView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:EarLab.App.Controls"
+             mc:Ignorable="d" d:DesignHeight="760" d:DesignWidth="1220">
+    <Grid Margin="24,18,24,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <DockPanel Grid.Row="0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="当前调音目标" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <Button x:Name="TargetPickerButton" Style="{StaticResource PanelGhostButton}" Content="选择调音目标…" MinWidth="290" MaxWidth="390" ToolTip="打开调音目标中心：查看 56 条参考标准的详情，或进入合并的 OPRA 耳机曲线库。" Click="TargetPickerButton_Click"/>
+            </StackPanel>
+            <StackPanel>
+                <TextBlock Text="EQ 工作台" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="专业 20 段 PEQ 精修：可手动改频段；听感配方请回主「耳机工作台」。试听、实测校验、导出 RLP / APO / CSV 都在这里。" Style="{StaticResource PageSubtitle}" Margin="0,5,0,0"/>
+            </StackPanel>
+        </DockPanel>
+        <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="448"/>
+            </Grid.ColumnDefinitions>
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="8">
+                    <controls:FrequencyChart x:Name="Chart" AllowHandleDrag="True" EmptyText="先测量一条曲线；仍可手动或载入 OPRA 预置试听"/>
+                </Border>
+                <Border Grid.Row="1" Style="{StaticResource SoftCardBorder}" Margin="0,10,0,0">
+                    <StackPanel>
+                        <TextBlock x:Name="ResidualText" Text="残差：尚无实测/目标" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}"/>
+                        <TextBlock x:Name="HintsText" Text="拖动图上圆点可实时改频段；Ctrl+Z 撤销、Ctrl+Y 重做、Esc 退出抽屉。绿线为拟合预测（非实测）。" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <Border Grid.Column="1" Style="{StaticResource CardBorder}" Margin="12,0,0,0" Padding="14">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- 顶部：标题 + 段数/自动拟合/加删 + 前置增益 -->
+                    <StackPanel Grid.Row="0">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Right" Background="#12263C" BorderBrush="#26476A" BorderThickness="1" CornerRadius="10" Padding="9,2" VerticalAlignment="Center">
+                                <TextBlock x:Name="BandCountText" Text="0 / 20 段" Foreground="{StaticResource AccentBrush}" FontSize="11.5" FontWeight="SemiBold"/>
+                            </Border>
+                            <TextBlock Text="专业 EQ 频段" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="FitBandsCombo" Grid.Column="0" Height="32" DisplayMemberPath="Label"/>
+                            <Button x:Name="AutoFitButton" Grid.Column="1" Style="{StaticResource PrimaryButton}" Content="自动拟合" Height="32" Padding="14,0" Margin="6,0,0,0" Click="AutoFitButton_Click"/>
+                            <Button x:Name="AddBandButton" Grid.Column="2" Style="{StaticResource GhostButton}" Content="＋ 添加" Height="32" Padding="10,0" Margin="6,0,0,0" Click="AddBandButton_Click"/>
+                            <Button x:Name="ClearButton" Grid.Column="3" Style="{StaticResource GhostButton}" Content="清空" Height="32" Padding="10,0" Margin="6,0,0,0" Click="ClearButton_Click"/>
+                        </Grid>
+
+                        <DockPanel Margin="0,8,0,0">
+                            <TextBlock DockPanel.Dock="Right" Text="留 0.5 dB 余量防削波" Foreground="{StaticResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="前置增益" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBox x:Name="PreampBox" Width="66" Height="27" VerticalContentAlignment="Center" Margin="8,0,4,0" Text="0.0" LostFocus="PreampBox_LostFocus" KeyDown="PreampBox_KeyDown" ToolTip="数字增益 dB。不能高于安全自动值；可再降低。"/>
+                                <TextBlock Text="dB" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <Button x:Name="AutoPreampButton" Style="{StaticResource SmallButton}" Content="安全自动" MinHeight="26" Padding="9,2" Click="AutoPreampButton_Click" ToolTip="按全部启用频段在 20 Hz–20 kHz 的叠加峰值，留 0.5 dB 余量。"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </StackPanel>
+
+                    <!-- 中部：独立滚动边框列表 -->
+                    <Border Grid.Row="1" Background="#0A1522" BorderBrush="#1F344C" BorderThickness="1" CornerRadius="8" Padding="8,7" Margin="0,10,0,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Border Grid.Row="0" BorderBrush="#1C3048" BorderThickness="0,0,0,1" Padding="0,0,14,5" Margin="0,0,0,4">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="24"/>
+                                        <ColumnDefinition Width="22"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="70"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="50"/>
+                                        <ColumnDefinition Width="28"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="开" Style="{StaticResource CaptionText}" TextAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="#" Style="{StaticResource CaptionText}"/>
+                                    <TextBlock Grid.Column="2" Text="类型" Style="{StaticResource CaptionText}"/>
+                                    <TextBlock Grid.Column="3" Text="Fc (Hz)" Style="{StaticResource CaptionText}"/>
+                                    <TextBlock Grid.Column="4" Text="Gain" Style="{StaticResource CaptionText}"/>
+                                    <TextBlock Grid.Column="5" Text="Q" Style="{StaticResource CaptionText}"/>
+                                    <TextBlock Grid.Column="6" Text="删" Style="{StaticResource CaptionText}" TextAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel>
+                                    <StackPanel x:Name="BandsPanel"/>
+                                    <TextBlock x:Name="EmptyBandsText" Text="尚未设置 EQ。点『自动拟合』生成 20 段方案；或点『＋ 添加』手动新增。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="4,10,4,8"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <!-- 试听对比基准卡（明确用途与即时切换） -->
+                    <Border Grid.Row="2" Style="{StaticResource SoftCardBorder}" Padding="10,8" Margin="0,10,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                <TextBlock Text="试听对比基准（单次改动 A/B 盲听）" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock x:Name="SavedText" Text="尚未锁定基准 · 点击右侧锁定当前状态，再改参数即可耳听对比" Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="SaveVersionButton" Style="{StaticResource PanelGhostButton}" Content="设为基准" Height="28" Padding="10,2" FontSize="11.5" Click="SaveVersionButton_Click" ToolTip="把当前这套 PEQ 锁定为『对比基准』。之后无论继续怎么调，点『切至基准』或底部试听栏 A/B 按钮即可在『修改后』与『锁定前』之间瞬切对比（不影响主工作台 A/B/C/D 槽）"/>
+                                <Button x:Name="CompareAbButton" Style="{StaticResource SmallButton}" Content="切至基准" Height="28" Padding="9,2" FontSize="11.5" Margin="5,0,0,0" Click="CompareAbButton_Click" IsEnabled="False" ToolTip="在本地音乐试听时一键切换当前调音与已锁定的对比基准"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 底部整齐导出与检测报告 -->
+                    <StackPanel Grid.Row="3" Margin="0,9,0,0">
+                        <UniformGrid Columns="2" HorizontalAlignment="Stretch">
+                            <Button x:Name="ExportApoButton" Style="{StaticResource PanelGhostButton}" Content="导出 APO 配置…" Height="32" Margin="0,0,4,6" Click="ExportApoButton_Click"/>
+                            <Button x:Name="ExportCsvButton" Style="{StaticResource PanelGhostButton}" Content="导出曲线 CSV…" Height="32" Margin="4,0,0,6" Click="ExportCsvButton_Click"/>
+                            <Button x:Name="ImportRlpButton" Style="{StaticResource PanelGhostButton}" Content="发送到 RLP 槽位…" Height="32" Margin="0,0,4,0" Click="ImportRlpButton_Click" ToolTip="RLP 播放器同时在运行时，把当前调音写入它的一个 EQ 槽位并载入当前配置组；不修改 RLP 项目。"/>
+                            <Button x:Name="ImportReportButton" Style="{StaticResource PanelGhostButton}" Content="查看检测报告…" Height="32" Margin="4,0,0,0" Click="ImportReportButton_Click" ToolTip="打开基于耳机实测曲线生成的客观检测测评报告（非拟合后曲线）。"/>
+                        </UniformGrid>
+                        <TextBlock x:Name="TuneStatusText" Text="" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="2,6,2,0"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

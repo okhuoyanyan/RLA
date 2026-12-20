@@ -1,0 +1,107 @@
+<UserControl x:Class="EarLab.App.Views.OpraView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:EarLab.App.Controls"
+             mc:Ignorable="d" d:DesignHeight="760" d:DesignWidth="1220">
+    <Grid Margin="24,18,24,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Grid.Row="0">
+            <Border DockPanel.Dock="Right" Background="#12263C" BorderBrush="#28435F" BorderThickness="1" CornerRadius="8" Padding="12,8" VerticalAlignment="Center">
+                <TextBlock x:Name="StatsText" Text="正在加载 OPRA 快照…" Foreground="{StaticResource TextSecondary}" FontSize="12"/>
+            </Border>
+            <StackPanel>
+                <TextBlock Text="耳机曲线库" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="浏览 OPRA 的耳机频响预置，选一条即可查看效果或载入试听。" Style="{StaticResource PageSubtitle}" Margin="0,5,0,0"/>
+            </StackPanel>
+        </DockPanel>
+        <Border Grid.Row="1" Style="{StaticResource CardBorder}" Padding="12,10" Margin="0,12,0,0">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="搜索" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBox x:Name="SearchBox" Width="330" Margin="8,0,16,0" TextChanged="SearchBox_TextChanged" ToolTip="输入厂商、型号或产品 ID 关键词；空格分隔多个词。"/>
+                <TextBlock Text="类型" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <ComboBox x:Name="SubtypeCombo" Width="158" Margin="8,0,0,0" DisplayMemberPath="Label" SelectionChanged="SubtypeCombo_SelectionChanged"/>
+                <TextBlock x:Name="FilterCountText" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="16,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="2" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="288"/>
+                <ColumnDefinition Width="286"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Style="{StaticResource CardBorder}" Padding="10">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="耳机" Style="{StaticResource SectionTitle}" Margin="4,2,4,4"/>
+                    <ListBox x:Name="ProductList" Margin="0,4,0,0" SelectionChanged="ProductList_SelectionChanged" VirtualizingStackPanel.IsVirtualizing="True" ScrollViewer.CanContentScroll="True">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="2,1">
+                                    <TextBlock Text="{Binding DisplayName}" Foreground="{StaticResource TextPrimary}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                        <TextBlock Text="{Binding SubtypeLabel}" Foreground="{StaticResource TextMuted}" FontSize="10.5"/>
+                                        <TextBlock Text="{Binding PresetCount, StringFormat= · {0} 条预置}" Foreground="{StaticResource TextMuted}" FontSize="10.5"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="1" Style="{StaticResource CardBorder}" Padding="10" Margin="12,0,0,0">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="预置" Style="{StaticResource SectionTitle}" Margin="4,2,4,4"/>
+                    <TextBlock x:Name="SelectedProductText" DockPanel.Dock="Top" Text="先选一个产品" Foreground="{StaticResource TextMuted}" FontSize="11.5" Margin="4,0,4,4" TextTrimming="CharacterEllipsis"/>
+                    <ListBox x:Name="PresetList" Margin="0,4,0,0" SelectionChanged="PresetList_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Summary}" ToolTip="{Binding Details}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimary}" FontSize="12.5"/>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource CardBorder}" Padding="14" Margin="12,0,0,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <TextBlock x:Name="DetailTitle" Text="选择一条预置" Style="{StaticResource SectionTitle}"/>
+                        <TextBlock x:Name="DetailMeta" Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
+                        <TextBlock x:Name="DetailGroup" Style="{StaticResource CaptionText}" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="DetailBands" Style="{StaticResource MutedText}" Margin="0,7,0,0" FontSize="11.5" LineHeight="17"/>
+                        <Border Style="{StaticResource SoftCardBorder}" Padding="4" Margin="0,10,0,0" Height="235">
+                            <controls:FrequencyChart x:Name="PresetChart" EmptyText="选择一条预置查看 EQ 效果曲线"/>
+                        </Border>
+                        <WrapPanel Margin="0,10,0,0">
+                            <Button x:Name="LoadPresetButton" Style="{StaticResource PrimaryButton}" Content="载入调音台" Padding="15,8" IsEnabled="False" Click="LoadPresetButton_Click" ToolTip="把这条 OPRA 预置转成可编辑 EQ，并跳到调音与试听页。"/>
+                            <TextBlock x:Name="LoadedHintText" Foreground="{StaticResource TextMuted}" FontSize="11.5" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                        </WrapPanel>
+                        <Border Style="{StaticResource SoftCardBorder}" Margin="0,12,0,0" Padding="12">
+                            <StackPanel>
+                                <TextBlock Text="OPRA 音色迁移（实验性 · 近似）" Style="{StaticResource SectionTitle}" FontSize="13"/>
+                                <TextBlock x:Name="TransferIntro" Text="选一条入耳式 B 的预置。若“我的耳机 A”在同参考组有预置，可用 E_A − E_B 近似 A→B 的音色差；目标曲线自动抵消，无需原始测量数据。" Style="{StaticResource MutedText}" Margin="0,5,0,0" FontSize="11.5"/>
+                                <Grid Margin="0,9,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="92"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="我的耳机 A" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="AProductCombo" Grid.Row="0" Grid.Column="1" Margin="0,0,0,6" DisplayMemberPath="Label" SelectionChanged="AProductCombo_SelectionChanged" IsEnabled="False"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="A 的预置" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="APresetCombo" Grid.Row="1" Grid.Column="1" DisplayMemberPath="Summary" SelectionChanged="APresetCombo_SelectionChanged" IsEnabled="False"/>
+                                </Grid>
+                                <Button x:Name="TransferButton" Style="{StaticResource GhostButton}" Content="生成 A→B 近似迁移并载入调音台" Margin="0,9,0,0" IsEnabled="False" Click="TransferButton_Click"/>
+                                <TextBlock x:Name="TransferStatus" Style="{StaticResource MutedText}" Margin="0,6,0,0" FontSize="11.5"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource CaptionText}" Margin="0,10,0,0" FontSize="10.5" Text="数据来源：OPRA（github.com/opra-project/OPRA），数据许可 CC BY-SA 4.0。预置作者/来源见上方；参考组由作者、来源/目标详情和类型自动归并，尚未逐组人工审计。预览/迁移只代表 EQ 幅频与近似音色，不代表原始实测频响或声场/失真。"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+        <TextBlock x:Name="OpraStatusText" Grid.Row="3" Style="{StaticResource CaptionText}" Margin="2,8,0,0" Text=""/>
+    </Grid>
+</UserControl>

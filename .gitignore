@@ -1,0 +1,30 @@
+# Build & publish artifacts
+**/bin/
+**/obj/
+dist/
+*.pdb
+*.exe~
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+
+# Legacy / superseded local binaries & huge vendor installers
+driver/tools/RleUsbAudio/
+driver/tools/VirtualCables/
+driver/vendor/usbip-win2-*.exe
+driver/rle-audio/**/x64/
+driver/rle-audio/**/Debug/
+driver/rle-audio/**/Release/
+
+# Personal local exports (keep RL-Icons!)
+exports/*_APO.txt
+exports/*_curves.csv
+exports/*_inspection_report.md
+
+# OS / temporary files
+Thumbs.db
+Desktop.ini
+*.log
+*.tmp

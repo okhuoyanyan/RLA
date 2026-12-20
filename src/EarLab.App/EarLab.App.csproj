@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>RLA</AssemblyName>
+    <RootNamespace>EarLab.App</RootNamespace>
+    <Version>1.0.0</Version>
+    <ApplicationTitle>RLA · 声学工作台</ApplicationTitle>
+    <ApplicationIcon>Assets\RLA.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsPublishing)' == 'true' or '$(PublishProfile)' != ''">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EarLab.Dsp\EarLab.Dsp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\RLA.ico" />
+    <Resource Include="Assets\RLA-256.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\data\**\*" Link="data\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\driver\tools\RlaUsbAudio\RlaUsbAudio.exe" Link="usbip\RlaUsbAudio.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\driver\tools\RlaUsbAudio\RlaUsbAudio.exe')" />
+    <Content Include="..\..\driver\usbip\pkg\**\*" Link="usbip\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\driver\usbip\pkg')" />
+    <Content Include="..\..\driver\vendor\virtual-cables\LICENSE.txt" Link="usbip\Virtual-Cables-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\driver\vendor\virtual-cables\LICENSE.txt')" />
+    <Content Include="..\..\driver\vendor\virtual-cables\LICENSES\**\*" Link="usbip\LICENSES\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\driver\vendor\virtual-cables\LICENSES')" />
+  </ItemGroup>
+
+</Project>

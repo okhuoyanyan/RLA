@@ -1,0 +1,83 @@
+<Window x:Class="EarLab.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:controls="clr-namespace:EarLab.App.Controls"
+        mc:Ignorable="d"
+        Title="RLA · 声学工作台" Icon="pack://application:,,,/Assets/RLA.ico" Height="940" Width="1560" MinHeight="790" MinWidth="1260"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource BgRoot}" Foreground="{StaticResource TextPrimary}"
+        FontFamily="Microsoft YaHei UI, Segoe UI" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        WindowStyle="None" ResizeMode="CanResize" StateChanged="Window_StateChanged">
+    <WindowChrome.WindowChrome>
+        <!-- 不保留独立标题栏：窗口控件并入左侧栏，拖动区域在侧栏顶部品牌区；保留无边框缩放能力 -->
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Border x:Name="WindowFrame" Background="{StaticResource BgRoot}" BorderBrush="#20334A" BorderThickness="1">
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Background="{StaticResource BgSidebar}" BorderBrush="{StaticResource BorderBrushMain}" BorderThickness="0,0,1,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Background="Transparent" MouseLeftButtonDown="WindowDragArea_MouseLeftButtonDown" ToolTip="按住品牌区拖动窗口；双击最大化/还原">
+                        <StackPanel Orientation="Horizontal" Margin="18,20,18,0" IsHitTestVisible="False">
+                            <Border Width="40" Height="40" CornerRadius="10" Background="#0D1928" BorderBrush="#264762" BorderThickness="1" ClipToBounds="True">
+                                <Image Source="pack://application:,,,/Assets/RLA-256.png" Width="38" Height="38" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Border>
+                            <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="RLA" FontSize="16" FontWeight="Bold" FontFamily="Segoe UI" Foreground="{StaticResource TextPrimary}"/>
+                                <TextBlock Text="声学工作台" FontSize="10.5" Foreground="{StaticResource TextMuted}" Margin="0,1,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <Border Height="1" Background="{StaticResource BorderBrushSoft}" Margin="18,16,18,0" IsHitTestVisible="False"/>
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="16,0,16,13">
+                        <TextBlock Text="RLA 1.0.0" FontSize="10.5" Foreground="{StaticResource TextMuted}" Margin="2,0,0,0"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,12,0,0">
+                        <TextBlock Text="开始" FontSize="10.5" Foreground="{StaticResource TextMuted}" Margin="22,0,0,6"/>
+                        <RadioButton x:Name="NavHome" Style="{StaticResource NavButton}" GroupName="Nav" Content="耳机工作台" Tag="home" IsChecked="True" Checked="Nav_Checked"/>
+                        <RadioButton x:Name="NavSpeaker" Style="{StaticResource NavButton}" GroupName="Nav" Content="音响工作台" Tag="speaker" Checked="Nav_Checked"/>
+                        <RadioButton x:Name="NavBridge" Style="{StaticResource NavButton}" GroupName="Nav" Content="RLA 虚拟声卡" Tag="bridge" Checked="Nav_Checked"/>
+                        <Border Height="1" Background="{StaticResource BorderBrushSoft}" Margin="18,15,18,10"/>
+                        <RadioButton x:Name="NavProjects" Style="{StaticResource NavButton}" GroupName="Nav" Content="设置与信息" Tag="projects" Checked="Nav_Checked"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Border Grid.Row="0" Background="Transparent" MouseLeftButtonDown="WindowDragArea_MouseLeftButtonDown">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0">
+                        <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButtonStyle}" Width="34" Height="30" Click="MinimizeButton_Click" ToolTip="最小化" AutomationProperties.Name="最小化窗口">
+                            <Path Width="10" Height="10" Data="M0,5 H10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="1" SnapsToDevicePixels="True"/>
+                        </Button>
+                        <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButtonStyle}" Width="34" Height="30" Click="MaximizeButton_Click" ToolTip="最大化" AutomationProperties.Name="最大化/还原窗口">
+                            <Grid Width="10" Height="10">
+                                <Path x:Name="MaximizeIcon" Data="M0.5,0.5 H9.5 V9.5 H0.5 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="1" SnapsToDevicePixels="True"/>
+                                <Path x:Name="RestoreIcon" Visibility="Collapsed" Data="M0.5,2.5 H7.5 V9.5 H0.5 Z M2.5,2.5 V0.5 H9.5 V7.5 H7.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="1" SnapsToDevicePixels="True"/>
+                            </Grid>
+                        </Button>
+                        <Button x:Name="CloseButton" Style="{StaticResource CaptionCloseButtonStyle}" Width="34" Height="30" Click="CloseButton_Click" ToolTip="关闭 RLA" AutomationProperties.Name="关闭窗口">
+                            <Path Width="10" Height="10" Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="1.1" SnapsToDevicePixels="True"/>
+                        </Button>
+                    </StackPanel>
+                </Border>
+                <ContentControl x:Name="PageHost" Grid.Row="1"/>
+                <controls:PlayerBar x:Name="PlayerBar" Grid.Row="2" Visibility="Collapsed"/>
+                <Border x:Name="ExpertOverlay" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed" Background="#E60A111C" Panel.ZIndex="50">
+                    <Border Background="{StaticResource BgRoot}" Margin="10" CornerRadius="10" BorderBrush="#2A4A68" BorderThickness="1">
+                        <Grid>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                            <Border Grid.Row="0" Background="#102035" Padding="18,9">
+                                <DockPanel>
+                                <Button x:Name="ExpertCloseButton" DockPanel.Dock="Right" Style="{StaticResource PanelGhostButton}" Content="关闭专家工具 (Esc)" Padding="11,5" Height="30" FontSize="12" Click="ExpertCloseButton_Click"/>
+                                <TextBlock x:Name="ExpertTitle" Text="专家工具" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+                            <ContentControl x:Name="ExpertHost" Grid.Row="1"/>
+                        </Grid>
+                    </Border>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
