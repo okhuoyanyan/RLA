@@ -634,6 +634,29 @@ public sealed class AudioService
         }, ct);
     }
 
+    public static float GetInputVolumeScalar(string inputDeviceId)
+    {
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            using var dev = en.GetDevice(inputDeviceId);
+            return Math.Clamp(dev.AudioEndpointVolume.MasterVolumeLevelScalar, 0f, 1f);
+        }
+        catch { return -1f; }
+    }
+
+    public static bool TrySetInputVolumeScalar(string inputDeviceId, float scalar)
+    {
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            using var dev = en.GetDevice(inputDeviceId);
+            dev.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(scalar, 0.25f, 1.0f);
+            return true;
+        }
+        catch { return false; }
+    }
+
     public static byte[] FloatBytes(float[] interleaved)
     {
         var b = new byte[interleaved.Length * 4];

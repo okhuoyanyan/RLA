@@ -26,15 +26,15 @@ public sealed class GuidedFitOutcome
 }
 
 /// <summary>
-/// 一键流程的自动电平与拟合。原则：不改系统音量/硬件旋钮，只在软件内安全范围搜索测试幅度；
-/// 先做低电平试音估计，再用正式采集确认余量与质量，最多 3 次正式尝试；异常时停下并给出简单指引。
+/// 一键流程的自动电平与拟合：先做低电平试音探测，再自动联动优化麦克风输入增益（防止 100% 满增益放大前级底噪/削波）与播放输出幅度；
+/// 最多 4 次正式尝试，测量完成后自动还原原系统麦克风音量，避免影响日常通话软件。
 /// </summary>
 public static class GuidedAutoRunner
 {
     public const double StartAmplitude = 0.05;
     public const double MinAmplitude = 0.012;
     public const double MaxAmplitude = 0.30;
-    private const int MaxTrials = 3;
+    private const int MaxTrials = 4;
 
     public static async Task<AutoLevelOutcome> MeasureSideAsync(EarLabSession session, ChannelSide side, Action<string>? progress, CancellationToken ct = default)
     {
@@ -42,14 +42,18 @@ public static class GuidedAutoRunner
         var log = new List<string>();
         void Log(string s) => log.Add(DateTime.Now.ToString("HH:mm:ss.fff") + " " + s);
         AutoLevelOutcome Fail(string msg, MeasurementResult? m = null, double amp = 0) => new() { Success = false, Message = msg, Measurement = m, Amplitude = amp, Attempts = new List<string>(log) };
+        string inIdForRestore = session.InputDeviceId;
+        float origMicVol = !string.IsNullOrEmpty(inIdForRestore) ? AudioService.GetInputVolumeScalar(inIdForRestore) : -1f;
+        float curMicVol = origMicVol;
+        bool micVolChanged = false;
         try
         {
             string outId = session.OutputDeviceId, inId = session.InputDeviceId;
             if (string.IsNullOrEmpty(outId) || string.IsNullOrEmpty(inId)) return Fail("请先连接好耳机和人工耳。");
             var mode = session.Audio.DescribeMode(outId, inId, "auto");
-            Log($"side={side} auto-mode={mode.Code} out={session.RenderDevices.FirstOrDefault(d => d.Id == outId)?.Name} in={session.CaptureDevices.FirstOrDefault(d => d.Id == inId)?.Name}");
+            Log($"side={side} auto-mode={mode.Code} micVol={(origMicVol >= 0 ? origMicVol.ToString("P0") : "N/A")} out={session.RenderDevices.FirstOrDefault(d => d.Id == outId)?.Name} in={session.CaptureDevices.FirstOrDefault(d => d.Id == inId)?.Name}");
 
-            // 1) 低电平提示音探测：不改系统音量；无信号时只再试一次较大但仍安全的探测电平。
+            // 1) 低电平提示音探测：自动估算最佳播放幅度与麦克风输入增益
             double probeAmp = StartAmplitude;
             LevelCheckResult? probe = null;
             for (int p = 0; p < 2; p++)
@@ -57,35 +61,57 @@ public static class GuidedAutoRunner
                 ct.ThrowIfCancellationRequested();
                 progress?.Invoke(p == 0 ? "正在确认连接…" : "正在调整输入电平…");
                 probe = await session.Audio.CheckLevelAsync(outId, inId, side, probeAmp, ct);
-                Log($"pilot#{p + 1} amp={probeAmp:0.000} playback={probe.PlaybackSucceeded} signal={probe.HasSignal} peak={probe.PeakDb:0.00} rms={probe.RmsDb:0.00} noise={probe.NoiseFloorDb:0.00}");
+                Log($"pilot#{p + 1} amp={probeAmp:0.000} mic={curMicVol:P0} playback={probe.PlaybackSucceeded} signal={probe.HasSignal} peak={probe.PeakDb:0.00} rms={probe.RmsDb:0.00} noise={probe.NoiseFloorDb:0.00}");
                 if (!probe.PlaybackSucceeded) return Fail("没有找到可用的输出设备。请在高级工具里确认耳机输出后再试。", null, probeAmp);
                 if (probe.HasSignal) break;
                 probeAmp = 0.16;
             }
             if (probe == null || !probe.HasSignal) return Fail("没有检测到声音。请检查耳机插头和耳塞是否装好，然后再试一次。", null, probeAmp);
 
-            // 以提示音峰值为依据预估正式信号幅度；M2 粉噪有效 RMS 为幅度的 0.26，目标试音峰值 -9.5 dBFS 可让首轮直接落在高信噪比安全区间。
+            // 以提示音峰值为依据预估正式信号幅度
             double targetTonePeak = mode.Code == "M2" ? -9.5 : -10.0;
             double amplitude = Math.Clamp(probeAmp * Math.Pow(10, (targetTonePeak - probe.PeakDb) / 20.0), MinAmplitude, MaxAmplitude);
-            amplitude = Math.Round(amplitude, 4);
-            Log($"pilot targetTonePeak={targetTonePeak:0.0} -> estimated amp={amplitude:0.0000}");
 
-            // 2) 正式采集 + 必要时自动再适配，最多 3 次。
+            // 若麦克风满增益（>= 92%）且导致所需播放幅度极低（<= 0.025），自动调低至 85% 甜蜜点避开前级底噪爆发并重新探测
+            if (curMicVol >= 0.92f && (amplitude <= 0.025 || probe.NoiseFloorDb > -48.0))
+            {
+                float targetMic = 0.85f;
+                if (AudioService.TrySetInputVolumeScalar(inId, targetMic))
+                {
+                    micVolChanged = true;
+                    curMicVol = targetMic;
+                    await Task.Delay(120, ct);
+                    progress?.Invoke("麦克风增益偏高，正在自动回调至 85% 重新校准…");
+                    var reProbe = await session.Audio.CheckLevelAsync(outId, inId, side, probeAmp, ct);
+                    Log($"pilot-mic-tune mic={curMicVol:P0} amp={probeAmp:0.000} peak={reProbe.PeakDb:0.00} noise={reProbe.NoiseFloorDb:0.00}");
+                    if (reProbe.HasSignal)
+                    {
+                        probe = reProbe;
+                        amplitude = Math.Clamp(probeAmp * Math.Pow(10, (targetTonePeak - probe.PeakDb) / 20.0), MinAmplitude, MaxAmplitude);
+                    }
+                }
+            }
+
+            amplitude = Math.Round(amplitude, 4);
+            Log($"pilot targetTonePeak={targetTonePeak:0.0} mic={curMicVol:P0} -> estimated amp={amplitude:0.0000}");
+
+            // 2) 正式采集 + 必要时自动联动调整麦克风增益与输出幅度，最多 4 次。
             MeasurementResult? accepted = null;
             double chosenAmp = amplitude;
+            float chosenMicVol = curMicVol;
             for (int attempt = 1; attempt <= MaxTrials; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
-                progress?.Invoke(attempt == 1 ? $"正在测量{sideName}…" : "正在重新适配音量并复测…");
+                progress?.Invoke(attempt == 1 ? $"正在测量{sideName}…" : "正在自动优化音量/增益并复测…");
                 var req = new MeasurementRequest
                 {
                     OutputDeviceId = outId, InputDeviceId = inId, Side = side, ModeOverride = "auto",
                     Amplitude = Math.Round(amplitude, 4), SweepSeconds = 2.8, NoiseSeconds = 6.0
                 };
                 var res = await session.Audio.MeasureAsync(req, session.Calibration, null, ct);
-                Log($"trial#{attempt} amp={amplitude:0.0000} mode={res.ModeCode} quality={res.Quality} peak={res.PeakDb:0.00} rms={res.SignalRmsDb:0.00} noise={res.NoiseFloorDb:0.00} snr={res.SnrDb:0.0} clip={res.Clipping} signal={res.HasSignal} shapeWarn={res.Warnings.Any(w => w.StartsWith("质量：曲线", StringComparison.Ordinal))}");
+                Log($"trial#{attempt} amp={amplitude:0.0000} mic={curMicVol:P0} mode={res.ModeCode} quality={res.Quality} peak={res.PeakDb:0.00} rms={res.SignalRmsDb:0.00} noise={res.NoiseFloorDb:0.00} snr={res.SnrDb:0.0} clip={res.Clipping} signal={res.HasSignal} shapeWarn={res.Warnings.Any(w => w.StartsWith("质量：曲线", StringComparison.Ordinal))}");
 
-                // 先处理过高/削波，绝不能因 SNR 低而继续增大已过载的信号。
+                // 先处理过高/削波：先降软件播放幅度，已达最低仍过载则自动调低 Windows 麦克风输入音量。
                 if (res.Clipping || res.PeakDb > -1.5)
                 {
                     double desired = res.ModeCode == "M2" ? -7.0 : -9.0;
@@ -96,7 +122,29 @@ public static class GuidedAutoRunner
                         Log($"adjust down: peak too hot -> next amp={lower:0.0000}");
                         amplitude = Math.Round(lower, 4); continue;
                     }
-                    return Fail("输入信号太强，已经降到最小安全电平仍不合适。请把 CX31993 或系统音量调小后重试。", res, amplitude);
+                    if (curMicVol > 0.45f)
+                    {
+                        float nextMic = Math.Max(0.40f, curMicVol - 0.15f);
+                        if (AudioService.TrySetInputVolumeScalar(inId, nextMic))
+                        {
+                            micVolChanged = true; curMicVol = nextMic;
+                            Log($"adjust down micVol -> {curMicVol:P0} (keeping amp={amplitude:0.0000})");
+                            await Task.Delay(120, ct); continue;
+                        }
+                    }
+                    return Fail("输入信号太强，已自动降到安全下限仍过载。请适当调小耳放/系统音量后重试。", res, amplitude);
+                }
+
+                // 信噪比偏低且麦克风仍处高增益区（>= 92%），优先试降到 85% 避开前级噪声爆发
+                if (res.HasSignal && res.SnrDb < 26.0 && curMicVol >= 0.92f && attempt < MaxTrials)
+                {
+                    if (AudioService.TrySetInputVolumeScalar(inId, 0.85f))
+                    {
+                        micVolChanged = true; curMicVol = 0.85f;
+                        amplitude = Math.Round(Math.Clamp(amplitude * 2.5, MinAmplitude, MaxAmplitude), 4);
+                        Log($"adjust micVol down for SNR -> mic={curMicVol:P0} next amp={amplitude:0.0000}");
+                        await Task.Delay(120, ct); continue;
+                    }
                 }
 
                 if (!res.HasSignal || res.PeakDb < -38.0 || res.SnrDb < 20.0)
@@ -109,19 +157,30 @@ public static class GuidedAutoRunner
                         Log($"adjust up: weak/noisy -> next amp={higher:0.0000}");
                         amplitude = Math.Round(higher, 4); continue;
                     }
+                    if (weak && curMicVol >= 0 && curMicVol < 0.98f)
+                    {
+                        float nextMic = Math.Min(1.0f, curMicVol + 0.15f);
+                        if (AudioService.TrySetInputVolumeScalar(inId, nextMic))
+                        {
+                            micVolChanged = true; curMicVol = nextMic;
+                            Log($"adjust up micVol -> {curMicVol:P0}");
+                            await Task.Delay(120, ct); continue;
+                        }
+                    }
                     return Fail(weak ? "输入信号太弱，已提高到安全上限。请确认耳塞装紧，或稍调高人工耳输入增益后再试。" : "信号底噪偏大。请保持环境安静、把耳塞装紧后再试。", res, amplitude);
                 }
 
                 if (res.Quality == "NeedsRetake")
                     return Fail("这次结果不够稳定。请确认耳塞在人工耳里装紧、不要触碰线缆，然后再试一次。", res, amplitude);
 
-                accepted = res; chosenAmp = amplitude; break;
+                accepted = res; chosenAmp = amplitude; chosenMicVol = curMicVol; break;
             }
             if (accepted == null) return Fail("连续调整后仍未得到稳定结果。请检查耳机连接和耳塞密封后再试。", null, amplitude);
             session.SuggestedMeasureAmplitude = chosenAmp;
-            Log($"ACCEPT side={side} amp={chosenAmp:0.0000} quality={accepted.Quality} peak={accepted.PeakDb:0.00} snr={accepted.SnrDb:0.0}");
-            progress?.Invoke($"{sideName}测量完成");
-            return new AutoLevelOutcome { Success = true, Measurement = accepted, Amplitude = chosenAmp, Message = $"{sideName}测量完成", Attempts = new List<string>(log) };
+            string micNote = micVolChanged ? $" · 麦克风 {origMicVol:P0}→{chosenMicVol:P0}" : "";
+            Log($"ACCEPT side={side} amp={chosenAmp:0.0000} mic={chosenMicVol:P0} quality={accepted.Quality} peak={accepted.PeakDb:0.00} snr={accepted.SnrDb:0.0}");
+            progress?.Invoke($"{sideName}测量完成{micNote}（SNR {accepted.SnrDb:0.0} dB）");
+            return new AutoLevelOutcome { Success = true, Measurement = accepted, Amplitude = chosenAmp, Message = $"{sideName}测量完成{micNote}（SNR {accepted.SnrDb:0.0} dB）", Attempts = new List<string>(log) };
         }
         catch (OperationCanceledException)
         {
@@ -133,6 +192,11 @@ public static class GuidedAutoRunner
         }
         finally
         {
+            if (micVolChanged && origMicVol >= 0 && !string.IsNullOrEmpty(inIdForRestore))
+            {
+                AudioService.TrySetInputVolumeScalar(inIdForRestore, origMicVol);
+                Log($"restored micVol={origMicVol:P0}");
+            }
             try { File.AppendAllLines(Path.Combine(session.LocalRoot, "auto_log.txt"), log); } catch { }
         }
     }
