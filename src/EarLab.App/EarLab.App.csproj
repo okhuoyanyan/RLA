@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>RLA</AssemblyName>
     <RootNamespace>EarLab.App</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <ApplicationTitle>RLA · 声学工作台</ApplicationTitle>
     <ApplicationIcon>Assets\RLA.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>

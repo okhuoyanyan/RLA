@@ -641,97 +641,207 @@ public sealed class AudioService
         return b;
     }
 
+    /// <summary>
+    /// 测量专用采集句柄：优先以底层 WASAPI 独占模式打开麦克风/人工耳，
+    /// 彻底绕过 Windows 11 Voice Clarity（AI 降噪 / 高通滤波 / 噪声门）及各类系统音频增强；
+    /// 独占不可用时自动平滑回退共享模式。
+    /// </summary>
     private sealed class CaptureHandle : IDisposable
     {
         private readonly MMDevice _device;
-        private readonly WasapiCapture _capture;
-        private readonly BufferedWaveProvider _buffer;
-        public int SampleRate { get; private set; }
-        public int Channels => Math.Max(1, _capture.WaveFormat.Channels);
+        private readonly AudioClient _audioClient;
+        private readonly AudioCaptureClient _captureClient;
+        private readonly WaveFormat _format;
+        private readonly List<double>[] _channelData;
         private readonly object _gate = new();
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _pumpTask;
         private bool _stopped;
 
-        private CaptureHandle(MMDevice device, WasapiCapture capture, BufferedWaveProvider buffer)
+        public int SampleRate => _format.SampleRate;
+        public int Channels => Math.Max(1, _format.Channels);
+        public bool IsExclusive { get; }
+
+        private CaptureHandle(MMDevice device, AudioClient audioClient, WaveFormat format, bool isExclusive)
         {
-            _device = device; _capture = capture; _buffer = buffer; SampleRate = capture.WaveFormat.SampleRate;
+            _device = device;
+            _audioClient = audioClient;
+            _format = format;
+            IsExclusive = isExclusive;
+            _captureClient = audioClient.AudioCaptureClient;
+            int ch = Math.Max(1, format.Channels);
+            _channelData = new List<double>[ch];
+            for (int c = 0; c < ch; c++) _channelData[c] = new List<double>(format.SampleRate * 5);
+            _pumpTask = Task.Run(PumpLoop);
         }
 
-        public static CaptureHandle Start(MMDevice device)
+        public static CaptureHandle Start(MMDevice device, bool preferExclusive = true)
         {
-            var capture = new WasapiCapture(device, true, 50);
-            var buffer = new BufferedWaveProvider(capture.WaveFormat) { DiscardOnBufferOverflow = false, ReadFully = true };
-            var h = new CaptureHandle(device, capture, buffer);
-            capture.DataAvailable += (_, e) => { lock (h._gate) { buffer.AddSamples(e.Buffer, 0, e.BytesRecorded); } };
-            capture.StartRecording();
-            return h;
+            AudioClient? ac = null;
+            WaveFormat? chosenFmt = null;
+            bool exclusive = false;
+
+            if (preferExclusive)
+            {
+                try
+                {
+                    var probe = device.AudioClient;
+                    var mix = probe.MixFormat;
+                    int[] rates = new[] { mix.SampleRate, 48000, 44100 }.Distinct().ToArray();
+                    // 优先保留设备原生通道数（防止双通道人工耳被降成单声道），并优先更高位深
+                    int[] chCounts = mix.Channels >= 2 ? new[] { mix.Channels, 1 } : new[] { 1, 2 };
+                    var candidates = new List<WaveFormat>();
+                    foreach (int sr in rates)
+                    {
+                        foreach (int ch in chCounts)
+                        {
+                            candidates.Add(WaveFormat.CreateIeeeFloatWaveFormat(sr, ch));
+                            candidates.Add(new WaveFormat(sr, 24, ch));
+                            candidates.Add(new WaveFormat(sr, 16, ch));
+                        }
+                    }
+
+                    foreach (var cand in candidates)
+                    {
+                        try
+                        {
+                            if (!probe.IsFormatSupported(AudioClientShareMode.Exclusive, cand)) continue;
+                            long period = 500_000; // 50 ms
+                            try
+                            {
+                                probe.Initialize(AudioClientShareMode.Exclusive, AudioClientStreamFlags.None, period, period, cand, Guid.Empty);
+                            }
+                            catch (System.Runtime.InteropServices.COMException cex) when ((uint)cex.HResult == 0x88890019u) // AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED
+                            {
+                                long devPeriod = probe.DefaultDevicePeriod;
+                                probe.Initialize(AudioClientShareMode.Exclusive, AudioClientStreamFlags.None, devPeriod, devPeriod, cand, Guid.Empty);
+                            }
+                            ac = probe;
+                            chosenFmt = cand;
+                            exclusive = true;
+                            break;
+                        }
+                        catch
+                        {
+                            try { probe.Dispose(); } catch { }
+                            probe = device.AudioClient;
+                        }
+                    }
+                    if (ac == null) { try { probe.Dispose(); } catch { } }
+                }
+                catch
+                {
+                    try { ac?.Dispose(); } catch { }
+                    ac = null;
+                }
+            }
+
+            if (ac == null)
+            {
+                ac = device.AudioClient;
+                chosenFmt = ac.MixFormat;
+                ac.Initialize(AudioClientShareMode.Shared, AudioClientStreamFlags.None, 500_000, 0, chosenFmt, Guid.Empty);
+                exclusive = false;
+            }
+
+            ac.Start();
+            return new CaptureHandle(device, ac, chosenFmt!, exclusive);
+        }
+
+        private static readonly Guid KsSubtypeFloat = new("00000003-0000-0010-8000-00aa00389b71");
+
+        private void PumpLoop()
+        {
+            int ch = Math.Max(1, _format.Channels);
+            int bps = Math.Max(1, _format.BitsPerSample / 8);
+            bool isFloat = _format.Encoding == WaveFormatEncoding.IeeeFloat ||
+                (_format is WaveFormatExtensible ext && ext.SubFormat == KsSubtypeFloat);
+            byte[] tmp = new byte[Math.Max(4096, _audioClient.BufferSize * bps * ch)];
+
+            while (!_cts.IsCancellationRequested)
+            {
+                try
+                {
+                    int pkt = _captureClient.GetNextPacketSize();
+                    if (pkt <= 0)
+                    {
+                        Thread.Sleep(4);
+                        continue;
+                    }
+                    var ptr = _captureClient.GetBuffer(out int framesRead, out AudioClientBufferFlags flags);
+                    int bytes = framesRead * bps * ch;
+                    if (bytes > tmp.Length) tmp = new byte[bytes];
+                    bool silent = (flags & AudioClientBufferFlags.Silent) != 0;
+                    if (!silent && bytes > 0)
+                        System.Runtime.InteropServices.Marshal.Copy(ptr, tmp, 0, bytes);
+                    _captureClient.ReleaseBuffer(framesRead);
+
+                    if (framesRead <= 0) continue;
+                    lock (_gate)
+                    {
+                        for (int i = 0; i < framesRead; i++)
+                        {
+                            for (int c = 0; c < ch; c++)
+                            {
+                                if (silent) { _channelData[c].Add(0.0); continue; }
+                                int off = (i * ch + c) * bps;
+                                double v = isFloat
+                                    ? BitConverter.ToSingle(tmp, off)
+                                    : bps == 2
+                                        ? BitConverter.ToInt16(tmp, off) / 32768.0
+                                        : bps == 3
+                                            ? ((tmp[off] | (tmp[off + 1] << 8) | ((sbyte)tmp[off + 2] << 16)) / 8388608.0)
+                                            : BitConverter.ToInt32(tmp, off) / 2147483648.0;
+                                _channelData[c].Add(v);
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    if (_cts.IsCancellationRequested) break;
+                    Thread.Sleep(5);
+                }
+            }
+        }
+
+        private double[][] StopCore()
+        {
+            if (_stopped) return Array.Empty<double[]>();
+            _stopped = true;
+            _cts.Cancel();
+            try { _pumpTask.Wait(600); } catch { }
+            try { _audioClient.Stop(); } catch { }
+            try { _audioClient.Dispose(); } catch { }
+            _cts.Dispose();
+            lock (_gate)
+            {
+                var result = new double[_channelData.Length][];
+                for (int c = 0; c < _channelData.Length; c++) result[c] = _channelData[c].ToArray();
+                return result;
+            }
         }
 
         public double[] StopAndReadMono()
         {
-            if (_stopped) return Array.Empty<double>();
-            _stopped = true;
-            var wf = _capture.WaveFormat;
-            try { _capture.StopRecording(); } catch { }
-            _capture.Dispose();
-            int bytesPerSample = Math.Max(1, wf.BitsPerSample / 8);
-            int expectedSamples;
-            lock (_gate) expectedSamples = _buffer.BufferedBytes / bytesPerSample;
-            var raw = new float[Math.Max(0, expectedSamples)];
-            var sp = _buffer.ToSampleProvider();
-            int read = 0;
-            while (read < raw.Length)
-            {
-                int r = sp.Read(raw, read, raw.Length - read);
-                if (r <= 0) break; read += r;
-            }
-            int ch = Math.Max(1, wf.Channels);
-            int frames = read / ch;
-            if (frames == 0) return Array.Empty<double>();
+            var chs = StopCore();
+            if (chs.Length == 0 || chs[0].Length == 0) return Array.Empty<double>();
             int best = 0; double bestEnergy = -1;
-            for (int c = 0; c < ch; c++)
+            for (int c = 0; c < chs.Length; c++)
             {
-                double sum = 0; for (int i = 0; i < frames; i++) { double v = raw[i * ch + c]; sum += v * v; }
+                double sum = 0;
+                var d = chs[c];
+                for (int i = 0; i < d.Length; i++) sum += d[i] * d[i];
                 if (sum > bestEnergy) { bestEnergy = sum; best = c; }
             }
-            var mono = new double[frames];
-            for (int i = 0; i < frames; i++) mono[i] = raw[i * ch + best];
-            return mono;
+            return chs[best];
         }
 
-        public double[][] StopAndReadChannels()
-        {
-            if (_stopped) return Array.Empty<double[]>();
-            _stopped = true;
-            var wf = _capture.WaveFormat;
-            try { _capture.StopRecording(); } catch { }
-            _capture.Dispose();
-            int bytesPerSample = Math.Max(1, wf.BitsPerSample / 8);
-            int expected;
-            lock (_gate) expected = _buffer.BufferedBytes / bytesPerSample;
-            var raw = new float[Math.Max(0, expected)];
-            var sp = _buffer.ToSampleProvider();
-            int read = 0;
-            while (read < raw.Length) { int r = sp.Read(raw, read, raw.Length - read); if (r <= 0) break; read += r; }
-            int ch = Math.Max(1, wf.Channels), frames = read / ch;
-            if (frames == 0) return Array.Empty<double[]>();
-            var result = new double[ch][];
-            for (int c = 0; c < ch; c++)
-            {
-                var data = new double[frames];
-                for (int i = 0; i < frames; i++) data[i] = raw[i * ch + c];
-                result[c] = data;
-            }
-            return result;
-        }
+        public double[][] StopAndReadChannels() => StopCore();
 
         public void Dispose()
         {
-            if (!_stopped)
-            {
-                _stopped = true;
-                try { _capture.StopRecording(); } catch { }
-                try { _capture.Dispose(); } catch { }
-            }
+            if (!_stopped) StopCore();
             try { _device.Dispose(); } catch { }
         }
     }
