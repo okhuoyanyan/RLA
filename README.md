@@ -114,6 +114,8 @@ exports/RL-Icons/RLA/  RLA 官方多尺寸图标资源
 
 ---
 
-## 许可证说明
+## 许可证
 
-本项目内含的第三方开源组件保留各自原许可证声明（详见 `driver/vendor/virtual-cables/LICENSE.txt` 与 `LICENSES/`）。
+本项目与 RLPlayer（RLP）保持一致，采用 **GPL-3.0-or-later**（GNU General Public License v3.0）开源发布，详见 [LICENSE](LICENSE)。
+
+内含的第三方开源组件（`usbip-win2` BSD-2-Clause、`Virtual-Cables` BSD-2-Clause、`Go` BSD-3-Clause、`rsrc` MIT、`NAudio` MIT、`MathNet.Numerics` MIT 等）均与 GPL-3.0 兼容，并各自保留原版权与许可声明（详见 `driver/vendor/virtual-cables/LICENSE.txt` 与 `LICENSES/`）。
