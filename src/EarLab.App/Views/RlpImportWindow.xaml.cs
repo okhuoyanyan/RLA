@@ -40,7 +40,8 @@ public partial class RlpImportWindow : Window
         {
             var st = await RlpBridgeService.GetStatusAsync();
             _status = st;
-            ConnectionText.Text = $"已连接 RLPlayer {st.Version} · 当前配置组 {st.ActiveId}" + (string.IsNullOrWhiteSpace(st.ActiveName) || st.ActiveName == st.ActiveId ? "" : $"「{st.ActiveName}」");
+            bool storeOnly = RlpBridgeService.SupportsStoreOnly(st);
+            ConnectionText.Text = $"已连接 RLPlayer {st.Version} · {(storeOnly ? "支持仅保存 EQ 槽位（不动 A–D 组）" : $"旧版接口 · 当前配置组 {st.ActiveId}")}";
             var choices = st.Slots.Select(s => new RlpSlotChoice
             {
                 Slot = s,
@@ -52,7 +53,10 @@ public partial class RlpImportWindow : Window
             int n = _session.CurrentBands.Count(b => b.Enabled);
             SummaryText.Text = $"将导入：{n} 段已启用 EQ · 前置 {_session.CurrentPreampDb:0.0} dB · 当前方案：{_session.CurrentEqSource}";
             var (_, err) = RlpBridgeService.BuildSaveForm(_session, st, "1", NameBox.Text);
-            MessageText.Text = err ?? "确认槽位与名称后点「导入并载入 RLP」。导入会用 RLP 的保存均衡流程写入并立即在当前配置组生效。";
+            MessageText.Text = err ?? (storeOnly
+                ? "确认槽位与名称后点「保存到 RLP EQ」。仅写入该 EQ 槽位，不会修改你当前的 A–D 配置组。"
+                : "当前 RLP 低于 3.6.24，保存时会同时载入当前配置组；建议升级到 RLPlayer 3.6.24。");
+            ImportButton.Content = storeOnly ? "保存到 RLP EQ" : "导入并载入 RLP";
             ImportButton.IsEnabled = err == null;
             RetryButton.IsEnabled = true;
         }
@@ -86,8 +90,11 @@ public partial class RlpImportWindow : Window
         {
             await RlpBridgeService.ImportAsync(_session, _status, choice.Slot.Id, name);
             Imported = true; ImportedSlotId = choice.Slot.Id; ImportedName = name;
-            MessageText.Text = $"已导入 RLP：槽位 {choice.Slot.Id.PadLeft(2, '0')}「{name}」→ 配置组 {_status.ActiveId}。可在 RLP 的 EQ 列表里选择它。";
-            ConnectionText.Text = $"已连接 RLPlayer {_status.Version} · 当前配置组 {_status.ActiveId}";
+            bool storeOnly = RlpBridgeService.SupportsStoreOnly(_status);
+            MessageText.Text = storeOnly
+                ? $"已保存到 RLP EQ 槽位 {choice.Slot.Id.PadLeft(2, '0')}「{name}」（未改动当前配置组 {_status.ActiveId}）。可在 RLP 的 EQ 列表里随时载入。"
+                : $"已导入 RLP：槽位 {choice.Slot.Id.PadLeft(2, '0')}「{name}」→ 配置组 {_status.ActiveId}。可在 RLP 的 EQ 列表里选择它。";
+            ConnectionText.Text = $"已连接 RLPlayer {_status.Version} · {(storeOnly ? "已写入 EQ 槽位（不动 A–D 组）" : $"当前配置组 {_status.ActiveId}")}";
             ImportButton.Content = "完成"; ImportButton.IsEnabled = true; RetryButton.IsEnabled = false; CancelButton.Content = "关闭";
         }
         catch (Exception ex)

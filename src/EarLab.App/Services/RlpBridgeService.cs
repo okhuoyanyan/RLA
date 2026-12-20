@@ -35,7 +35,7 @@ public sealed class RlpConnectionStatus
 ///   GET  /api/ping
 ///   GET  /api/workbench/profiles        → 当前 A–D 配置组
 ///   GET  /api/workbench/eqpresets      → 16 个 EQ 保存槽位
-///   POST /api/workbench/eqpresets      → action=save 写入选定槽位并载入当前配置组（RLP 自己的“保存均衡”行为）
+///   POST /api/workbench/eqpresets      → action=store 仅写入选定 EQ 槽位（不覆盖 A–D 配置组、不校验输出设备；RLP 3.6.24+）
 /// 端口为 rtaweb 启动参数里的本地端口，RLP 默认 8899。
 /// </summary>
 public static class RlpBridgeService
@@ -50,6 +50,29 @@ public static class RlpBridgeService
         TaskCanceledException => "连接 RLP 超时。请确认 RLP 正在运行后再试。",
         _ => "RLP 接口返回异常：" + ex.Message
     };
+
+    private static string ExtractRlpError(string text, int statusCode)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.TryGetProperty("error", out var er) && er.ValueKind == JsonValueKind.String)
+            {
+                string msg = er.GetString() ?? "";
+                if (!string.IsNullOrWhiteSpace(msg)) return msg;
+            }
+        }
+        catch { }
+        return $"HTTP {statusCode}: {text}";
+    }
+
+    /// <summary>RLP 3.6.24+ 支持仅保存 EQ 槽位而不覆盖当前 A–D 配置组。</summary>
+    public static bool SupportsStoreOnly(RlpConnectionStatus? status)
+    {
+        if (status == null || string.IsNullOrWhiteSpace(status.Version)) return false;
+        string v = status.Version.Trim().TrimStart('v', 'V');
+        return Version.TryParse(v, out var parsed) && parsed >= new Version(3, 6, 24);
+    }
 
     public static async Task<RlpConnectionStatus> GetStatusAsync(CancellationToken ct = default)
     {
@@ -174,19 +197,21 @@ public static class RlpBridgeService
         }
         var peq = new RlpPeqState { Bypass = 0, Preamp = Math.Round(session.CurrentPreampDb, 3), Bands = bands };
         string peqJson = JsonSerializer.Serialize(peq, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        bool storeOnly = SupportsStoreOnly(status);
         var fields = new Dictionary<string, string>
         {
-            ["action"] = "save",
+            ["action"] = storeOnly ? "store" : "save",
             ["id"] = slotId,
-            ["slotId"] = status.ActiveId,
             ["name"] = name,
             ["peq"] = peqJson
         };
+        if (storeOnly) fields["apply"] = "0";
+        else fields["slotId"] = status.ActiveId;
         string body = string.Join("&", fields.Select(kv => Uri.EscapeDataString(kv.Key) + "=" + Uri.EscapeDataString(kv.Value)));
         return (body, null);
     }
 
-    /// <summary>向 RLP 保存并载入当前配置组的选定额外 EQ 槽位（action=save 同时更新活动组，RLP 会立即生效）。</summary>
+    /// <summary>写入 RLP 的 16 个 EQ 槽位之一。RLP 3.6.24+ 使用 action=store（不覆盖 A–D 配置组、不校验输出设备）。</summary>
     public static async Task<string> ImportAsync(EarLabSession session, RlpConnectionStatus status, string slotId, string name, CancellationToken ct = default)
     {
         var (form, error) = BuildSaveForm(session, status, slotId, name);
@@ -196,10 +221,10 @@ public static class RlpBridgeService
             using var content = new StringContent(form!, Encoding.UTF8, "application/x-www-form-urlencoded");
             using var resp = await Http.PostAsync(BaseUrl + "/api/workbench/eqpresets", content, ct);
             string text = await resp.Content.ReadAsStringAsync(ct);
-            if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}: {text}");
+            if (!resp.IsSuccessStatusCode) throw new RlpBridgeException(ExtractRlpError(text, (int)resp.StatusCode));
             using var doc = JsonDocument.Parse(text);
             if (!doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
-                throw new InvalidOperationException(doc.RootElement.TryGetProperty("error", out var er) ? er.GetString() ?? text : text);
+                throw new RlpBridgeException(ExtractRlpError(text, (int)resp.StatusCode));
             return text;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

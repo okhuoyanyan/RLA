@@ -12,7 +12,7 @@
         </Grid.RowDefinitions>
         <StackPanel Grid.Row="0">
             <TextBlock Text="导入到 RLP 播放器" FontSize="24" FontWeight="Bold"/>
-            <TextBlock Text="把当前 RLA 调音写入 RLP 的 16 个 EQ 保存槽位之一，并载入它当前的 A–D 配置组。RLP 的程序和安装文件不会被改动。"
+            <TextBlock Text="把当前 RLA 调音仅写入 RLP 的 16 个 EQ 槽位之一，不会覆盖 RLP 当前的 A–D 配置组，也不受输出设备状态影响。"
                        FontSize="12.5" Foreground="#A8B9CC" TextWrapping="Wrap" Margin="0,7,0,0"/>
         </StackPanel>
         <Border Grid.Row="1" Background="#111D2C" BorderBrush="#28394D" BorderThickness="1" CornerRadius="5" Padding="12,8" Margin="0,14,0,0">
