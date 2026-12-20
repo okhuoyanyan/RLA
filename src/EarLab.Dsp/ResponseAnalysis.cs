@@ -392,5 +392,130 @@ public static class ResponseTimeAnalysis
         int irPeakIndex = 0; double irPeakVal = 0; for (int i = 0; i < ir.Count; i++) if (Math.Abs(ir[i]) > irPeakVal) { irPeakVal = Math.Abs(ir[i]); irPeakIndex = i; }
         return new SweepTimeAnalysis { MagnitudeDb = magNorm, PhaseDegrees = phPts, GroupDelayMs = gdPts, Decay = decay, ImpulseResponse = ir, ImpulsePeakIndex = irPeakIndex };
     }
+
+    /// <summary>
+    /// 通用 ARTA 风格累积频谱衰减（CSD 3D 瀑布图）计算：
+    /// 使用左截断滑动窗口从脉冲峰 t=0 向后推移至 timeSpanMs，生成高密度时间切片 × 对数频点矩阵，
+    /// 支持全局峰值归一（ARTA 标准）或各频点峰值归一。
+    /// </summary>
+    public static DecayGrid ComputeCumulativeSpectralDecay(
+        IReadOnlyList<double> impulseResponse,
+        int peakIndex,
+        int sampleRate,
+        double timeSpanMs = 5.0,
+        double dynamicRangeDb = 40.0,
+        int timeSlices = 56,
+        int freqPoints = 180,
+        double fMin = 20.0,
+        double fMax = 20000.0,
+        bool normalizePerFrequency = false)
+    {
+        if (impulseResponse == null || impulseResponse.Count < 16 || sampleRate < 8000)
+            return new DecayGrid();
+
+        timeSpanMs = Math.Clamp(timeSpanMs, 2.0, 100.0);
+        dynamicRangeDb = Math.Clamp(dynamicRangeDb, 20.0, 80.0);
+        timeSlices = Math.Clamp(timeSlices, 16, 80);
+        freqPoints = Math.Clamp(freqPoints, 60, 240);
+        fMin = Math.Clamp(fMin, 15.0, 200.0);
+        fMax = Math.Clamp(fMax, fMin * 2.0, sampleRate * 0.46);
+
+        int p0 = Math.Clamp(peakIndex, 0, impulseResponse.Count - 1);
+        int prePad = Math.Min(p0, (int)Math.Round(sampleRate * 0.0005)); // 保留峰前 0.5 ms 以免截断主峰上升沿
+        int tailGate = Math.Min(impulseResponse.Count - p0, (int)Math.Round(sampleRate * Math.Max(timeSpanMs + 18.0, 30.0) / 1000.0));
+        int totalAvail = prePad + tailGate;
+        int nfft = SweepSignal.NextPowerOfTwo(Math.Max(4096, totalAvail));
+        nfft = Math.Clamp(nfft, 4096, 16384);
+
+        var freqs = new List<double>(freqPoints);
+        for (int i = 0; i < freqPoints; i++)
+            freqs.Add(fMin * Math.Pow(fMax / fMin, (double)i / (freqPoints - 1)));
+
+        var times = new List<double>(timeSlices);
+        var rawSlices = new double[timeSlices][];
+        double fbin = (double)sampleRate / nfft;
+        int riseN = Math.Max(4, (int)Math.Round(sampleRate * 0.00025)); // 0.25 ms 半汉宁起音避免截断伪影
+        int sEnd = Math.Min(impulseResponse.Count, p0 + tailGate);
+
+        for (int k = 0; k < timeSlices; k++)
+        {
+            double tMs = timeSpanMs * k / (timeSlices - 1);
+            times.Add(tMs);
+            int shift = (int)Math.Round(tMs * sampleRate / 1000.0);
+            int s0 = k == 0 ? p0 - prePad : Math.Min(sEnd - 1, p0 + shift);
+            int len = Math.Max(0, sEnd - s0);
+
+            var buf = new Complex[nfft];
+            if (len > 4)
+            {
+                int fadeTail = Math.Max(8, len / 4);
+                int rN = k == 0 ? Math.Min(prePad, len / 4) : Math.Min(riseN, len / 3);
+                for (int i = 0; i < len && i < nfft; i++)
+                {
+                    double w = 1.0;
+                    if (rN > 1 && i < rN)
+                        w *= 0.5 - 0.5 * Math.Cos(Math.PI * i / rN);
+                    if (i >= len - fadeTail)
+                        w *= 0.5 + 0.5 * Math.Cos(Math.PI * (i - (len - fadeTail)) / fadeTail);
+                    buf[i] = new Complex(impulseResponse[s0 + i] * w, 0);
+                }
+                Fourier.Forward(buf, FourierOptions.Matlab);
+            }
+
+            // 对数采样 + 轻微 1/24 倍频程能量平滑，避免 3D 山脊过噪
+            var slice = new double[freqPoints];
+            for (int j = 0; j < freqPoints; j++)
+            {
+                double fc = freqs[j];
+                double bw = Math.Pow(2.0, 1.0 / 48.0);
+                int kLo = Math.Clamp((int)Math.Floor(fc / bw / fbin), 1, nfft / 2 - 1);
+                int kHi = Math.Clamp((int)Math.Ceiling(fc * bw / fbin), kLo, nfft / 2 - 1);
+                double sumSq = 0;
+                int cnt = 0;
+                for (int b = kLo; b <= kHi; b++)
+                {
+                    double m = buf[b].Real * buf[b].Real + buf[b].Imaginary * buf[b].Imaginary;
+                    sumSq += m;
+                    cnt++;
+                }
+                double rms = Math.Sqrt(Math.Max(1e-24, sumSq / Math.Max(1, cnt)));
+                slice[j] = 20.0 * Math.Log10(rms);
+            }
+            rawSlices[k] = slice;
+        }
+
+        double globalPeak = double.NegativeInfinity;
+        if (!normalizePerFrequency)
+        {
+            for (int j = 0; j < freqPoints; j++)
+                globalPeak = Math.Max(globalPeak, rawSlices[0][j]);
+            if (!double.IsFinite(globalPeak)) globalPeak = 0;
+        }
+
+        var levels = new List<List<double>>(freqPoints);
+        for (int j = 0; j < freqPoints; j++)
+        {
+            double refDb = globalPeak;
+            if (normalizePerFrequency)
+            {
+                refDb = double.NegativeInfinity;
+                for (int k = 0; k < timeSlices; k++) refDb = Math.Max(refDb, rawSlices[k][j]);
+                if (!double.IsFinite(refDb)) refDb = 0;
+            }
+            var row = new List<double>(timeSlices);
+            for (int k = 0; k < timeSlices; k++)
+                row.Add(Math.Clamp(rawSlices[k][j] - refDb, -dynamicRangeDb, 0.0));
+            levels.Add(row);
+        }
+
+        return new DecayGrid
+        {
+            FrequenciesHz = freqs,
+            TimesMs = times,
+            LevelsDb = levels,
+            DynamicRangeDb = dynamicRangeDb,
+            Method = $"CSD 左截断滑窗 FFT {nfft} · {timeSpanMs:0.#} ms / {timeSlices} 切片 · {(normalizePerFrequency ? "各频点峰值归一" : "全局峰值归一 (ARTA 标准)")}"
+        };
+    }
 }
 

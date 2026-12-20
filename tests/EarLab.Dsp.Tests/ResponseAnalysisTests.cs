@@ -99,4 +99,33 @@ public class ResponseAnalysisTests
         double rms = Math.Sqrt(errs.Average(e => e * e));
         Assert.True(rms < 0.6, $"Welch noise error {rms:0.00} dB (max {errs.Max():0.00})");
     }
+
+    [Fact]
+    public void ComputeCumulativeSpectralDecay_CapturesDampedResonanceDecay()
+    {
+        const int fs = 48000;
+        int peakIdx = 120;
+        int len = peakIdx + (int)(fs * 0.045);
+        var ir = new double[len];
+        ir[peakIdx] = 1.0;
+        // Inject a 3 kHz damped resonance (tau ≈ 1.8 ms)
+        for (int i = 0; i < len - peakIdx; i++)
+        {
+            double t = i / (double)fs;
+            ir[peakIdx + i] += 0.28 * Math.Exp(-t / 0.0018) * Math.Sin(2 * Math.PI * 3000 * t);
+        }
+
+        var csd = ResponseTimeAnalysis.ComputeCumulativeSpectralDecay(ir, peakIdx, fs, timeSpanMs: 5.0, dynamicRangeDb: 40.0, timeSlices: 40, freqPoints: 120);
+        Assert.Equal(120, csd.FrequenciesHz.Count);
+        Assert.Equal(40, csd.TimesMs.Count);
+        Assert.Equal(40.0, csd.DynamicRangeDb);
+
+        // Locate 3 kHz frequency index and verify its level decays monotonically from t=0 toward t=5ms
+        int fIdx = Enumerable.Range(0, csd.FrequenciesHz.Count)
+            .OrderBy(i => Math.Abs(csd.FrequenciesHz[i] - 3000.0)).First();
+        double at0 = csd.LevelsDb[fIdx][0];
+        double atEnd = csd.LevelsDb[fIdx][^1];
+        Assert.True(at0 > atEnd + 8.0, $"Expected 3 kHz resonance decay > 8 dB, got {at0:0.0} -> {atEnd:0.0}");
+        Assert.All(csd.LevelsDb[fIdx], v => Assert.InRange(v, -40.0, 0.0));
+    }
 }
