@@ -18,10 +18,10 @@ driver/rle-audio/**/x64/
 driver/rle-audio/**/Debug/
 driver/rle-audio/**/Release/
 
-# Personal local exports (keep RL-Icons!)
-exports/*_APO.txt
-exports/*_curves.csv
-exports/*_inspection_report.md
+# Personal local calibration & exports
+calibration/
+data/calibration/
+exports/
 
 # OS / temporary files
 Thumbs.db

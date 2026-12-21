@@ -201,9 +201,9 @@ public sealed class EarLabSession : IDisposable
         LoadSpeakerSession();
         EnsureAbcdSlots();
         if (string.IsNullOrEmpty(Settings.OutputDeviceId) || RenderDevices.All(d => d.Id != Settings.OutputDeviceId))
-            Settings.OutputDeviceId = PickDefault(RenderDevices, new[] { "USB Audio Device", "DC-Elite", "CX31993" });
+            Settings.OutputDeviceId = PickDefault(RenderDevices, new[] { "USB Audio Device", "DAC", "Headphones", "耳机" });
         if (string.IsNullOrEmpty(Settings.InputDeviceId) || CaptureDevices.All(d => d.Id != Settings.InputDeviceId))
-            Settings.InputDeviceId = PickDefault(CaptureDevices, new[] { "USB Audio Device", "麦克风" });
+            Settings.InputDeviceId = PickDefault(CaptureDevices, new[] { "USB Audio Device", "麦克风", "Microphone" });
         Player.SetOutputDevice(Settings.OutputDeviceId);
         SyncAudioEnginesEq();
         Player.SetEqEnabled(true);
@@ -244,8 +244,8 @@ public sealed class EarLabSession : IDisposable
     public void RefreshDevices()
     {
         RefreshDevicesInternal();
-        if (RenderDevices.All(d => d.Id != Settings.OutputDeviceId)) Settings.OutputDeviceId = PickDefault(RenderDevices, new[] { "USB Audio Device", "DC-Elite" });
-        if (CaptureDevices.All(d => d.Id != Settings.InputDeviceId)) Settings.InputDeviceId = PickDefault(CaptureDevices, new[] { "USB Audio Device", "麦克风" });
+        if (RenderDevices.All(d => d.Id != Settings.OutputDeviceId)) Settings.OutputDeviceId = PickDefault(RenderDevices, new[] { "USB Audio Device", "DAC", "Headphones", "耳机" });
+        if (CaptureDevices.All(d => d.Id != Settings.InputDeviceId)) Settings.InputDeviceId = PickDefault(CaptureDevices, new[] { "USB Audio Device", "麦克风", "Microphone" });
         Player.SetOutputDevice(Settings.OutputDeviceId);
         SaveSettings();
         DevicesChanged?.Invoke();
@@ -349,12 +349,7 @@ public sealed class EarLabSession : IDisposable
     {
         string? use = path;
         if (string.IsNullOrWhiteSpace(use)) use = Settings.CalibrationPath;
-        if (string.IsNullOrWhiteSpace(use) || !File.Exists(use))
-        {
-            string fallback = Path.Combine(DataRoot, "calibration", "26121302.txt");
-            if (File.Exists(fallback)) use = fallback;
-        }
-        if (string.IsNullOrWhiteSpace(use) || !File.Exists(use)) { Calibration = null; CalibrationWarnings = new() { "未找到校准文件。" }; Settings.CalibrationPath = null; CalibrationChanged?.Invoke(); return; }
+        if (string.IsNullOrWhiteSpace(use) || !File.Exists(use)) { Calibration = null; CalibrationWarnings = new() { "未加载校准文件，可在「硬件设置」中导入自己的麦克风/人工耳校准文件。" }; Settings.CalibrationPath = null; CalibrationChanged?.Invoke(); return; }
         // 校准文件是 ARTA/REW 兼容的麦克风/人工耳实际响应，导入后由软件扣除；不再需要用户选择方向。
         bool inv = true;
         var res = CalibrationParser.ParseFile(use, inv);

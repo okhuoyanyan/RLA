@@ -5,18 +5,33 @@ namespace EarLab.Dsp.Tests;
 public class CoreMathTests
 {
     [Fact]
-    public void CalibrationParser_ParsesActualV50File_With481Points()
+    public void CalibrationParser_ParsesSyntheticMicFile_With481Points()
     {
-        string path = TestPaths.RepoRoot + "\\calibration\\26121302.txt";
-        var result = CalibrationParser.ParseFile(path);
-        Assert.True(result.Success, string.Join("\n", result.Warnings));
-        var p = result.Profile!;
-        Assert.Equal(481, p.Points.Count);
-        Assert.Equal(20, p.MinFrequency, 3);
-        Assert.Equal(20000, p.MaxFrequency, 3);
-        Assert.True(p.Points[0].ValueDb > 0.6);
-        Assert.True(p.Points.Min(x => x.ValueDb) < -0.8);
-        Assert.Equal(64, p.Sha256.Length);
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < 481; i++)
+        {
+            double f = 20.0 * Math.Pow(1000.0, i / 480.0);
+            double db = 1.0 * Math.Cos(i / 40.0) - 0.25 * Math.Sin(i / 25.0);
+            sb.AppendLine($"{f:0.######} {db:0.###}");
+        }
+        string tmp = Path.Combine(Path.GetTempPath(), $"rla_cal_{Guid.NewGuid():N}.txt");
+        try
+        {
+            File.WriteAllText(tmp, sb.ToString());
+            var result = CalibrationParser.ParseFile(tmp);
+            Assert.True(result.Success, string.Join("\n", result.Warnings));
+            var p = result.Profile!;
+            Assert.Equal(481, p.Points.Count);
+            Assert.Equal(20, p.MinFrequency, 3);
+            Assert.Equal(20000, p.MaxFrequency, 3);
+            Assert.True(p.Points[0].ValueDb > 0.6);
+            Assert.True(p.Points.Min(x => x.ValueDb) < -0.8);
+            Assert.Equal(64, p.Sha256.Length);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
     }
 
     [Fact]
