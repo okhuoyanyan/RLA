@@ -317,6 +317,7 @@ public static class GuidedAutoRunner
             WavPath = first.WavPath,
             Timestamp = DateTimeOffset.Now,
             ImpulseResponse = avgTime.Count >= 1 ? avgTime.ImpulseResponse : first.ImpulseResponse,
+            ImpulseWindow = first.ImpulseWindow,
             ImpulsePeakIndex = avgTime.Count >= 1 ? avgTime.ImpulsePeakIndex : first.ImpulsePeakIndex,
             PhaseDegrees = avgTime.Count >= 1 ? avgTime.PhaseDegrees : first.PhaseDegrees,
             GroupDelayMs = avgTime.Count >= 1 ? avgTime.GroupDelayMs : first.GroupDelayMs,
@@ -345,17 +346,13 @@ public static class GuidedAutoRunner
             string outId = session.OutputDeviceId, inId = session.InputDeviceId;
             if (string.IsNullOrEmpty(outId) || string.IsNullOrEmpty(inId)) return Fail("请先连接好耳机和人工耳。");
             Log($"stereo auto-mode out={session.RenderDevices.FirstOrDefault(d => d.Id == outId)?.Name} in={session.CaptureDevices.FirstOrDefault(d => d.Id == inId)?.Name}");
-            // 左右各用低电平提示音确认；不是分别正式测量，只是取两个耳塞的峰值来预估统一的安全电平。
-            progress?.Invoke("正在确认左右耳连接与电平…");
-            var lp = await session.Audio.CheckLevelAsync(outId, inId, ChannelSide.Left, StartAmplitude, ct);
-            var rp = await session.Audio.CheckLevelAsync(outId, inId, ChannelSide.Right, StartAmplitude, ct);
-            Log($"pilot L signal={lp.HasSignal} peak={lp.PeakDb:0.00} playback={lp.PlaybackSucceeded}; R signal={rp.HasSignal} peak={rp.PeakDb:0.00} playback={rp.PlaybackSucceeded}");
-            if (!lp.PlaybackSucceeded || !rp.PlaybackSucceeded) return Fail("没有找到可用的输出设备。请在高级工具里确认耳机输出后再试。");
-            if (!lp.HasSignal && !rp.HasSignal) return Fail("没有检测到声音。请确认左右耳塞都在人工耳里装紧，然后再试一次。");
-            double probePeak = Math.Max(lp.HasSignal ? lp.PeakDb : -120, rp.HasSignal ? rp.PeakDb : -120);
-            double amplitude = Math.Clamp(StartAmplitude * Math.Pow(10, (-10.0 - probePeak) / 20.0), MinAmplitude, MaxAmplitude);
-            amplitude = Math.Round(amplitude, 4);
-            Log($"pilot maxPeak={probePeak:0.00} -> estimated amp={amplitude:0.0000}");
+            var profiles = session.GetStereoCalibration();
+            progress?.Invoke("正在依次检查左、右通道和串音…");
+            var probe = await session.Audio.DetectCaptureTopologyAsync(outId,inId,StartAmplitude,ct);
+            Log($"pilot {probe.Message} peak={probe.PeakDb:0.0} L={probe.LeftRmsDb:0.0} R={probe.RightRmsDb:0.0}");
+            if (!probe.IsStereo) return Fail(probe.Message);
+            // 用最强输入限制两耳的共同幅度。音量只降不升。
+            double amplitude = Math.Round(Math.Clamp(StartAmplitude * Math.Pow(10, (-10.0 - probe.PeakDb) / 20.0), MinAmplitude, StartAmplitude),4);
             MeasurementResult? acceptedL = null, acceptedR = null;
             double chosenAmp = amplitude;
             for (int attempt = 1; attempt <= MaxTrials; attempt++)
@@ -363,8 +360,10 @@ public static class GuidedAutoRunner
                 ct.ThrowIfCancellationRequested();
                 progress?.Invoke(attempt == 1 ? "正在同时测量左右耳…" : "正在重新适配音量并双耳复测…");
                 var req = new MeasurementRequest { OutputDeviceId = outId, InputDeviceId = inId, Side = ChannelSide.Left, ModeOverride = "auto", Amplitude = Math.Round(amplitude, 4), NoiseSeconds = 6.0 };
-                var (l, r) = await session.Audio.MeasureStereoAsync(req, session.Calibration, null, ct);
+                var (l, r) = await session.Audio.MeasureStereoAsync(req, profiles.Left, null, ct, rightCalibration: profiles.Right);
                 Log($"trial#{attempt} amp={amplitude:0.0000} L q={l.Quality} peak={l.PeakDb:0.00} snr={l.SnrDb:0.0} clip={l.Clipping} signal={l.HasSignal}; R q={r.Quality} peak={r.PeakDb:0.00} snr={r.SnrDb:0.0} clip={r.Clipping} signal={r.HasSignal}");
+                if (!l.HasSignal || !r.HasSignal)
+                    return Fail("至少一路没有信号，双耳测量已停止。请检查左右耳塞和接线。", l, r, amplitude);
                 if (l.Clipping || r.Clipping || l.PeakDb > -1.5 || r.PeakDb > -1.5)
                 {
                     double peak = Math.Max(l.PeakDb, r.PeakDb), factor = Math.Pow(10, (-7.0 - peak) / 20.0);
@@ -376,14 +375,8 @@ public static class GuidedAutoRunner
                 bool rWeak = !r.HasSignal || r.PeakDb < -38.0 || r.SnrDb < 20.0;
                 if (lWeak || rWeak)
                 {
-                    if (amplitude < MaxAmplitude * 0.98)
-                    {
-                        double weakPeak = Math.Min(l.HasSignal ? l.PeakDb : -100, r.HasSignal ? r.PeakDb : -100);
-                        double factor = weakPeak < -90 ? 3.0 : Math.Clamp(Math.Pow(10, (-10.0 - weakPeak) / 20.0), 1.8, 4.0);
-                        double higher = Math.Clamp(amplitude * factor, amplitude + 0.015, MaxAmplitude);
-                        Log($"adjust up: weak/noisy -> next amp={higher:0.0000}"); amplitude = Math.Round(higher, 4); continue;
-                    }
-                    return Fail("只有一侧或两侧信号太弱。请确认左右耳塞都已装入双耳人工耳并装紧，再试一次。", l, r, amplitude);
+                    string side = lWeak && rWeak ? "左右耳" : lWeak ? "左耳" : "右耳";
+                    return Fail(side + "信号偏弱或噪声较大，已停止。请检查耳塞密封和输入连接。", l, r, amplitude);
                 }
                 if (l.Quality == "NeedsRetake" || r.Quality == "NeedsRetake")
                     return Fail("这次左右耳结果不够稳定。请确认耳塞在人工耳里装紧、不要触碰线缆，然后再试一次。", l, r, amplitude);
@@ -529,6 +522,7 @@ public static class GuidedAutoRunner
             session.AutoSave();
             return new GuidedFitOutcome { Success = true, Fit = bestFit, TargetName = evaluationName, VersionName = ver.Name, VersionSource = source, Message = bestConverged ? "自动调音完成" : "自动调音完成（未达容差）" };
         }
+        catch (MissingVerificationSignal ex) { return new GuidedFitOutcome { Success = false, Message = ex.Message }; }
         catch (OperationCanceledException) { return new GuidedFitOutcome { Success = false, Message = "已取消。" }; }
         catch (Exception ex)
         {
@@ -536,6 +530,8 @@ public static class GuidedAutoRunner
             return new GuidedFitOutcome { Success = false, Message = "自动调音遇到问题：" + ex.Message };
         }
     }
+
+    private sealed class MissingVerificationSignal(string message) : Exception(message) { }
 
     private sealed record VerifyCapture(List<CurvePoint> Average, MeasurementResult? Left, MeasurementResult? Right, double PeakDb, double SnrDb);
 
@@ -565,6 +561,14 @@ public static class GuidedAutoRunner
         var log = new List<string>();
         try
         {
+            var profiles = stereo ? session.GetStereoCalibration() : default;
+            if (stereo)
+            {
+                progress?.Invoke("正在核对左右输入…");
+                var probe = await session.Audio.DetectCaptureTopologyAsync(outId,inId,Math.Min(StartAmplitude,session.SuggestedMeasureAmplitude),ct);
+                if (!probe.IsStereo) { _lastVerifyError = probe.Message; return null; }
+                amp = Math.Min(amp, Math.Min(StartAmplitude,session.SuggestedMeasureAmplitude));
+            }
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -574,12 +578,15 @@ public static class GuidedAutoRunner
                     {
                         progress?.Invoke("正在播放施加当前 EQ 的双耳同步粉噪并复测…");
                         var req = new MeasurementRequest { OutputDeviceId = outId, InputDeviceId = inId, Side = ChannelSide.Left, ModeOverride = "auto", Amplitude = amp, NoiseSeconds = 6.0 };
-                        var (l, r) = await session.Audio.MeasureStereoAsync(req, session.Calibration, null, ct, bands);
+                        var (l, r) = await session.Audio.MeasureStereoAsync(req, profiles.Left, null, ct, bands, profiles.Right);
                         log.Add($"{DateTime.Now:HH:mm:ss.fff} verifyStereo#{attempt + 1} amp={amp:0.0000} L=({l.Quality},peak={l.PeakDb:0.0},snr={l.SnrDb:0.0},clip={l.Clipping},sig={l.HasSignal}) R=({r.Quality},peak={r.PeakDb:0.0},snr={r.SnrDb:0.0},clip={r.Clipping},sig={r.HasSignal})");
                         if (!IsUsable(l) || !IsUsable(r))
                         {
                             _lastVerifyError = DescribeVerifyFailure(new[] { l, r });
-                            amp = AdjustVerifyAmp(amp, new[] { l, r });
+                            if (!l.HasSignal || !r.HasSignal) return null;
+                            double next = AdjustVerifyAmp(amp, new[] { l, r });
+                            if (next >= amp) return null;
+                            amp = next;
                             continue;
                         }
                         var avg = AverageCurves(new[] { l, r }, m => m.SmoothCalibrated);
@@ -596,15 +603,9 @@ public static class GuidedAutoRunner
                         var res = await session.Audio.MeasureAsync(req, session.Calibration, null, ct, bands);
                         log.Add($"{DateTime.Now:HH:mm:ss.fff} verify#{attempt + 1} side={primarySide} amp={amp:0.0000} q={res.Quality} peak={res.PeakDb:0.00} rms={res.SignalRmsDb:0.00} snr={res.SnrDb:0.0} clip={res.Clipping} sig={res.HasSignal}");
 
-                        // 若当前侧完全无信号且另一侧存在有效测量（用户可能把左耳留在了人工耳里），尝试切到另一侧一次
-                        if (!res.HasSignal && leftOk && rightOk && attempt == 0)
-                        {
-                            ChannelSide altSide = primarySide == ChannelSide.Right ? ChannelSide.Left : ChannelSide.Right;
-                            var altReq = new MeasurementRequest { OutputDeviceId = outId, InputDeviceId = inId, Side = altSide, ModeOverride = "auto", Amplitude = amp, SweepSeconds = 2.8, NoiseSeconds = 6.0 };
-                            var altRes = await session.Audio.MeasureAsync(altReq, session.Calibration, null, ct, bands);
-                            log.Add($"{DateTime.Now:HH:mm:ss.fff} verifyFallback#{attempt + 1} side={altSide} amp={amp:0.0000} q={altRes.Quality} peak={altRes.PeakDb:0.00} rms={altRes.SignalRmsDb:0.00} snr={altRes.SnrDb:0.0} clip={altRes.Clipping} sig={altRes.HasSignal}");
-                            if (altRes.HasSignal) { res = altRes; primarySide = altSide; }
-                        }
+                        // 即使前一轮取得有效数据，也立即结束，不换侧、不提高电平。
+                        if (!res.HasSignal)
+                            throw new MissingVerificationSignal($"{primaryName}没有信号，已停止校验。请检查{primaryName}耳塞是否装紧、接线是否正确，再重新校验。");
 
                         if (!IsUsable(res))
                         {
@@ -619,6 +620,7 @@ public static class GuidedAutoRunner
                     }
                 }
                 catch (OperationCanceledException) { throw; }
+                catch (MissingVerificationSignal) { throw; }
                 catch (Exception ex)
                 {
                     _lastVerifyError = "加 EQ 校验测量时装置无法播放/采集：" + ex.Message;

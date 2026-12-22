@@ -49,7 +49,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,0">
                     <TextBlock Text="输入 · 人工耳 / 双耳测量麦克风" Style="{StaticResource FieldLabel}"/>
-                    <ComboBox x:Name="InputCombo" DisplayMemberPath="Name" ToolTip="选择人工耳测量系统的采集设备；单声道与双声道输入都支持，软件按采集通道自动区分测量方式。"/>
+                    <ComboBox x:Name="InputCombo" DisplayMemberPath="Name" ToolTip="手动测量按耳侧分别进行。双耳同步请从耳机工作台选择双耳人工耳。"/>
                 </StackPanel>
                 <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,12,0">
                     <TextBlock Text="输出 · 驱动耳机的 DAC / 耳放 / 声卡" Style="{StaticResource FieldLabel}"/>

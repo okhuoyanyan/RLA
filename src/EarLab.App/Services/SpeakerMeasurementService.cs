@@ -9,10 +9,12 @@ public sealed record RoomLevelCheckResult(
     double NoiseFloorDb,
     double SuggestedAmplitude,
     double SnrDb,
-    string Message);
+    string Message,
+    bool CanRetryPoint = false);
 
 public sealed class RoomSceneSnapshot
 {
+    public string TargetId { get; set; } = "";
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..6];
     public string Name { get; set; } = "日常场景";
     public DateTime SavedAt { get; set; } = DateTime.Now;
@@ -24,7 +26,7 @@ public sealed class RoomSceneSnapshot
 public sealed class SpeakerAbcdSlot
 {
     public string Name { get; set; } = "";
-    public string TargetId { get; set; } = "harman_room";
+    public string TargetId { get; set; } = "";
     public Dictionary<string, double> ToneSliderGains { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<EqBand>> ChannelEqs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool HasData { get; set; }
@@ -32,6 +34,8 @@ public sealed class SpeakerAbcdSlot
 
 public sealed class SpeakerSessionData
 {
+    public int ProjectVersion { get; set; }
+    public List<SpeakerSessionData> PreviousGroups { get; set; } = new();
     public string ProjectName { get; set; } = "我的客厅音响";
     public string WorkMode { get; set; } = "live"; // "plan" 装修规划 | "live" 实测校准
     public int ActiveAbcdIndex { get; set; } = 0;
@@ -45,9 +49,19 @@ public sealed class SpeakerSessionData
     public RoomConfig Room { get; set; } = new();
     public string OutputDeviceId { get; set; } = "";
     public string InputDeviceId { get; set; } = "";
-    public string TargetId { get; set; } = "harman_room";
+    public CalibrationProfile? MicrophoneCalibration { get; set; }
+    public string CalibratedInputId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CalibrationProfile? ActiveCalibration => InputDeviceId == CalibratedInputId ? MicrophoneCalibration : null;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string MicrophoneStatus => ActiveCalibration is { } c ? $"{c.Name} · {c.RangeLabel}" : "未校准 · 可导入此麦的 90° 文件";
+    public string TargetId { get; set; } = "";
     public string SelectedChannelView { get; set; } = "ALL";
     public string ActiveToneGroup { get; set; } = "人声";
+    // 准备下一次测量时可以自由更换方案。已测曲线始终按当时保存的点位解释。
+    public MicPlanKind PlanKind { get; set; }
+    public MicPlanKind CompletedPlan { get; set; }
+    public List<MicReading> PointReadings { get; set; } = new();
     public Dictionary<string, SpeakerChannelMeasurement> Measurements { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, SpeakerChannelMeasurement> BaselineMeasurements { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string BaselineLabel { get; set; } = "改造前基准";
@@ -88,11 +102,14 @@ public sealed class SpeakerMeasurementService
             var mf = dev.AudioClient.MixFormat;
             return (mf.SampleRate, Math.Max(1, mf.Channels));
         }
-        catch
+        catch (Exception ex)
         {
-            return (48000, 2);
+            throw new InvalidOperationException("无法读取输出设备，请重新选择声卡。", ex);
         }
     }
+
+    public static void ValidateRouting(int count, SpeakerWiringMode wiring, SpeakerChannelSpec channel)
+        => SpeakerSweep.ValidateRouting(count, wiring, channel);
 
     /// <summary>播放仿 Windows 音响声道核对测试音：点哪个音箱图标就仅让那只音箱发出温和辨识音。</summary>
     public async Task PlayChannelTestToneAsync(
@@ -104,9 +121,8 @@ public sealed class SpeakerMeasurementService
         CancellationToken ct = default)
     {
         var (fs, devCh) = InspectOutputFormat(outputDeviceId);
-        int chCount = Math.Max(2, Math.Min(devCh, Math.Max(2, requestedSoundcardChannels)));
-        if (devCh > requestedSoundcardChannels && channel.WaveChannelIndex >= requestedSoundcardChannels)
-            chCount = devCh;
+        int chCount = devCh;
+        ValidateRouting(chCount, wiring, channel);
 
         // 低音炮发柔和 45-100 Hz 脉冲，全频箱发清晰友好的提示粉噪+短音
         double[] mono = channel.IsSubwoofer
@@ -146,7 +162,7 @@ public sealed class SpeakerMeasurementService
         }
         else
         {
-            int targetIdx = Math.Clamp(channel.WaveChannelIndex, 0, chCount - 1);
+            int targetIdx = channel.WaveChannelIndex;
             for (int i = 0; i < mono.Length; i++)
                 interleaved[i * chCount + targetIdx] = (float)mono[i];
         }
@@ -159,9 +175,8 @@ public sealed class SpeakerMeasurementService
         string outputDeviceId, string inputDeviceId, int soundcardChannels, CancellationToken ct = default)
     {
         var (fs, devCh) = InspectOutputFormat(outputDeviceId);
-        int chCount = Math.Max(2, Math.Min(devCh, Math.Max(2, soundcardChannels)));
-
-        // 前 0.9s 纯静音测房间底噪，后 0.9s 发带限 500–2000Hz 柔和粉噪试探房间声压
+        int chCount = devCh;
+        if (chCount < 2) throw new InvalidOperationException("请选择至少有左右两路输出的声卡。");
         int silenceSamples = (int)(fs * 0.9);
         var probe = SweepSignal.GeneratePinkNoise(fs, 0.9, seed: 8812, rms: 0.055, fadeMs: 25);
         var interleaved = new float[(silenceSamples + probe.Length) * chCount];
@@ -169,8 +184,8 @@ public sealed class SpeakerMeasurementService
             interleaved[(silenceSamples + i) * chCount + 0] = (float)probe[i];
 
         var (mono, _, capFs, _) = await _audio.RecordPlaybackAsync(outputDeviceId, inputDeviceId, interleaved, fs, chCount, ct);
-        if (mono.Length < capFs)
-            return new RoomLevelCheckResult(false, -100, 0.14, 0, "未录到有效声音，请确认测量麦克风和音箱已接通并打开音量。");
+        if (mono.Length < capFs * 1.8)
+            return new RoomLevelCheckResult(false, -100, 0.14, 0, "录音不完整，请检查测量麦克风与音箱后重试。");
 
         static double RmsDb(double[] s, int a, int b)
         {
@@ -187,9 +202,9 @@ public sealed class SpeakerMeasurementService
         double snr = Math.Clamp(sigDb - noiseDb, 0, 110);
 
         if (peakDb > -2)
-            return new RoomLevelCheckResult(true, noiseDb, 0.06, snr, $"音量略高（峰值 {peakDb:0.0} dBFS），已自动调低安全扫频增益为 0.06。");
+            return new RoomLevelCheckResult(false, noiseDb, 0.06, snr, $"输入接近失真（峰值 {peakDb:0.0} dBFS），请降低音量后重试。");
         if (snr < 12)
-            return new RoomLevelCheckResult(false, noiseDb, 0.25, snr, $"房间底噪偏大或音箱太轻（当前信噪比仅 {snr:0.0} dB）。请稍微调大音箱物理音量或减少周围噪声后重试。");
+            return new RoomLevelCheckResult(false, noiseDb, 0.25, snr, $"房间底噪偏大或音箱太轻（当前信噪比仅 {snr:0.0} dB）。请检查输入和麦克风位置，减少周围噪声后重试。", CanRetryPoint: true);
 
         double boostFactor = Math.Clamp(Math.Pow(10, (-14.0 - peakDb) / 20.0), 0.7, 2.2);
         double suggestedAmp = Math.Clamp(0.14 * boostFactor, 0.07, 0.28);
@@ -212,58 +227,14 @@ public sealed class SpeakerMeasurementService
         bool lfeSplitFromStereo = false,
         CancellationToken ct = default,
         RoomConfig? roomContext = null,
-        double sweepSecondsOverride = 0)
+        double sweepSecondsOverride = 0,
+        MicPoint? micPoint = null)
     {
         var (fs, devCh) = InspectOutputFormat(outputDeviceId);
-        int chCount = Math.Max(2, Math.Min(devCh, Math.Max(2, soundcardChannels)));
-
-        bool isSubRange = channel.IsSubwoofer && !lfeSplitFromStereo;
-        double fStart = 20;
-        double fEnd = isSubRange ? 220 : Math.Min(20000, fs * 0.45);
-        double sweepSec = sweepSecondsOverride > 0.5 ? sweepSecondsOverride : (isSubRange ? 2.2 : 2.8);
-
-        var sweep = SweepSignal.GenerateLogSweep(fs, sweepSec, amplitude, fStart, fEnd, fadeMs: 25);
-        bool emitTimingChirp = useTimingRef && channel.Id != "FL";
-        double[] chirp = emitTimingChirp ? RoomAcoustics.GenerateAcousticTimingChirp(fs, Math.Min(0.24, amplitude * 1.15)) : Array.Empty<double>();
-        int gapSamples = emitTimingChirp ? (int)(fs * 0.18) : 0;
-        int leadSilence = (int)(fs * 0.25);
-
-        int totalFrames = leadSilence + chirp.Length + gapSamples + sweep.Length + (int)(fs * 0.15);
-        var interleaved = new float[totalFrames * chCount];
-
-        if (emitTimingChirp)
-        {
-            for (int i = 0; i < chirp.Length; i++)
-                interleaved[(leadSilence + i) * chCount + 0] = (float)chirp[i];
-        }
-
-        int sweepOffset = leadSilence + chirp.Length + gapSamples;
-        if ((wiring == SpeakerWiringMode.VirtualPhantomCenter || wiring == SpeakerWiringMode.VirtualNoCenterNoSub) && channel.Id == "FC")
-        {
-            for (int i = 0; i < sweep.Length; i++)
-            {
-                float v = (float)(sweep[i] * 0.7071);
-                interleaved[(sweepOffset + i) * chCount + 0] = v;
-                interleaved[(sweepOffset + i) * chCount + 1] = v;
-            }
-        }
-        else if (lfeSplitFromStereo || (wiring == SpeakerWiringMode.StereoDacPhysical21 && channel.Id == "LFE"))
-        {
-            var subSweep = SweepSignal.GenerateLogSweep(fs, 2.4, amplitude, 20, 180, fadeMs: 25);
-            for (int i = 0; i < subSweep.Length; i++)
-            {
-                float v = (float)(subSweep[i] * 0.7071);
-                interleaved[(sweepOffset + i) * chCount + 0] = v;
-                if (chCount > 1) interleaved[(sweepOffset + i) * chCount + 1] = v;
-            }
-            sweep = subSweep;
-        }
-        else
-        {
-            int idx = Math.Clamp(channel.WaveChannelIndex, 0, chCount - 1);
-            for (int i = 0; i < sweep.Length; i++)
-                interleaved[(sweepOffset + i) * chCount + idx] = (float)sweep[i];
-        }
+        int chCount = devCh;
+        bool isSubRange = channel.IsSubwoofer;
+        var (interleaved, sweep, chirp, fEnd) = SpeakerSweep.Build(fs, chCount, channel, wiring, amplitude,
+            useTimingRef, lfeSplitFromStereo, sweepSecondsOverride);
 
         var (mono, _, capFs, _) = await _audio.RecordPlaybackAsync(outputDeviceId, inputDeviceId, interleaved, fs, chCount, ct);
         if (mono.Length < capFs)
@@ -277,7 +248,7 @@ public sealed class SpeakerMeasurementService
         if (capFs != fs)
             playbackForDeconv = ResampleLinear(sweep, fs, capFs);
 
-        if (emitTimingChirp && chirp.Length > 0)
+        if (chirp.Length > 0)
         {
             double[] chirpCap = capFs == fs ? chirp : ResampleLinear(chirp, fs, capFs);
             int chirpIdx = RoomAcoustics.LocateTimingChirpSample(mono, chirpCap);
@@ -296,22 +267,23 @@ public sealed class SpeakerMeasurementService
 
         var irRes = ResponseAnalysis.AnalyzeSweepWithImpulse(capturedForDeconv, playbackForDeconv, capFs, windowMs: 220, irTailMs: 650);
         var raw = irRes.MagnitudeCurve;
-        // 低音炮通道只保留 20-250 Hz 有效段，防止扫频终止区产生伪高频
-        if (isSubRange || lfeSplitFromStereo)
+        // 只保留实际扫频范围，避免把截止频率以上的噪声当作响应。
+        if (isSubRange)
         {
-            raw = raw.Where(p => p.Frequency <= 250).ToList();
+            raw = raw.Where(p => p.Frequency <= fEnd).ToList();
         }
 
         var tdReport = RoomImpulseAnalysis.Analyze(irRes, channel.Id, isSubRange || lfeSplitFromStereo);
         if (roomContext != null && !isSubRange && !lfeSplitFromStereo && roomContext.SpeakerPositions.TryGetValue(channel.Id, out var spkPos))
         {
-            var listener = RoomGeometryEngine.GetListenerPosition(roomContext);
+            var listener = micPoint == null ? RoomGeometryEngine.GetListenerPosition(roomContext) :
+                new RoomVertex(micPoint.X, micPoint.Y);
             foreach (var r in tdReport.EarlyReflections)
                 r.LikelySource = RoomImpulseAnalysis.GuessLikelyReflector(spkPos, listener, r.PathDiffM, roomContext);
         }
 
         var cal = calibration != null ? CalibrationCurve.Apply(raw, calibration) : raw;
-        var smoothed = FrequencyCurve.SmoothFractionalOctave(FrequencyCurve.NormalizeAt(cal), 12);
+        var smoothed = FrequencyCurve.SmoothFractionalOctave(isSubRange ? FrequencyCurve.NormalizeAt(cal, 80) : FrequencyCurve.NormalizeAt(cal), 12);
 
         double peak = 0, sigSum = 0;
         int nStart = Math.Clamp((int)(capFs * 0.1), 0, mono.Length);

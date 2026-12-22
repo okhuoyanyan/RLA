@@ -20,79 +20,145 @@ public partial class TimeAnalysisWindow : Window
     {
         _session = session;
         InitializeComponent();
+        MaxHeight = SystemParameters.WorkArea.Height;
         SideCombo.ItemsSource = new[] { new SideChoice("左耳", session.Left), new SideChoice("右耳", session.Right) };
         SideCombo.SelectedIndex = session.Left != null ? 0 : (session.Right != null ? 1 : 0);
         _ready = true;
         ShowSelected();
     }
 
+    private bool _updating;
+    private bool _bass;
+    private MeasurementResult? _cachedMeasurement;
+    private HeadphoneDecayReport? _cachedDecay;
+
     private void Option_Changed(object sender, RoutedEventArgs e)
     {
-        if (!_ready) return;
+        if (_ready && !_updating) ShowSelected();
+    }
+
+    private void View_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || _updating) return;
+        Heatmap.Waterfall3D = ReferenceEquals(sender,View3DRadio);
+    }
+
+    private void Preset_Click(object sender, RoutedEventArgs e)
+    {
+        _bass = ReferenceEquals(sender,BassPreset);
+        ApplyPreset();
+    }
+
+    private void ApplyPreset()
+    {
+        _updating = true;
+        try
+        {
+            HighPreset.IsChecked = !_bass;
+            BassPreset.IsChecked = _bass;
+            SpanCombo.SelectedIndex = RangeCombo.SelectedIndex = NormCombo.SelectedIndex = 0;
+            View2DRadio.IsChecked = _bass;
+            View3DRadio.IsChecked = !_bass;
+            Heatmap.ResetView();
+        }
+        finally { _updating = false; }
         ShowSelected();
     }
+
+    private void Span_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || _updating) return;
+        if (SpanCombo.SelectedIndex == 0) { ApplyPreset(); return; }
+        HighPreset.IsChecked = BassPreset.IsChecked = false;
+        ShowSelected();
+    }
+
+    private static double Number(ComboBox combo) =>
+        combo.SelectedItem is ComboBoxItem item && double.TryParse(item.Tag?.ToString(),out double v) ? v : 0;
 
     private void ShowSelected()
     {
         if (SideCombo.SelectedItem is not SideChoice choice) return;
         var m = choice.Result;
-        bool hasIr = m != null && m.ImpulseResponse.Count >= 32;
-        bool hasDecay = m != null && m.Decay != null && m.Decay.FrequenciesHz.Count > 0;
-        if (m == null || (!hasIr && !hasDecay))
+        OpenWavButton.IsEnabled = File.Exists(m?.WavPath);
+        Heatmap.Waterfall3D = View3DRadio.IsChecked == true;
+        GroupDelayChart.SetData(Array.Empty<ChartSeries>());
+        MethodInfoText.Text = DetailsText.Text = StatusText.Text = "";
+        void Empty(string message)
         {
+            HeaderInfoText.Text = choice.Label + " · 无可用衰减图";
+            Heatmap.EmptyText = message;
             Heatmap.SetData(null);
-            GroupDelayChart.SetData(Array.Empty<ChartSeries>());
-            HeaderInfoText.Text = choice.Label + " · 无时域数据";
-            MethodInfoText.Text = "";
-            DetailsText.Text = m == null ? "这一侧还没有测量结果。请先测量。" : "当前测量没有相位/时域数据。M2 独立时钟粉噪只测幅频；请用 M1 同设备对数扫频重新测量。";
-            OpenWavButton.IsEnabled = !string.IsNullOrWhiteSpace(m?.WavPath) && File.Exists(m?.WavPath);
+            MethodInfoText.Text = "只有 M1 同设备扫频的有效脉冲可以计算累积频谱衰减。";
+        }
+        if (m == null || m.ModeCode != "M1")
+        {
+            Empty(m == null ? "这一侧还没有测量记录。" : "M2 只记录幅频响应，无法分析时域衰减。");
+            DetailsText.Text = m == null ? "暂无采集记录。" : "该记录不含有效相位或脉冲响应。";
             return;
         }
 
-        double spanMs = 5.0;
-        if (SpanCombo.SelectedItem is ComboBoxItem si && double.TryParse(si.Tag?.ToString(), out double sv)) spanMs = sv;
-        double rangeDb = 40.0;
-        if (RangeCombo.SelectedItem is ComboBoxItem ri && double.TryParse(ri.Tag?.ToString(), out double rv)) rangeDb = rv;
-        bool perFreq = NormCombo.SelectedItem is ComboBoxItem ni && string.Equals(ni.Tag?.ToString(), "perfreq", StringComparison.OrdinalIgnoreCase);
-
-        DecayGrid grid;
-        if (hasIr)
+        if (m.GroupDelayMs.Count > 0)
         {
-            grid = ResponseTimeAnalysis.ComputeCumulativeSpectralDecay(
-                m!.ImpulseResponse,
-                m.ImpulsePeakIndex,
-                m.OutputSampleRate > 0 ? m.OutputSampleRate : 48000,
-                timeSpanMs: spanMs,
-                dynamicRangeDb: rangeDb,
-                timeSlices: 56,
-                freqPoints: 180,
-                fMin: 20,
-                fMax: 20000,
-                normalizePerFrequency: perFreq);
+            GroupDelayChart.YLabel = "ms re 1kHz";
+            GroupDelayChart.YMinDb = -10;
+            GroupDelayChart.YMaxDb = 10;
+            GroupDelayChart.SetData(new[] { new ChartSeries { Label = $"{choice.Label} 群延迟（相对 1 kHz）",
+                Points = FrequencyCurve.EnsureSorted(m.GroupDelayMs),Color = Color.FromRgb(150,214,255),Thickness = 1.9 } });
+        }
+        var ir = CsdInput.For(m);
+        int rate = CsdInput.SampleRate(m);
+        if (ir.Count == 0 || m.Clipping || ir.Count - m.ImpulsePeakIndex < rate*.003)
+        {
+            Empty(m.Clipping ? "输入削波，无法可靠计算衰减。" : "缺少有效 M1 脉冲、采样率或足够的峰后记录。");
+            return;
+        }
+
+        double available = (ir.Count-m.ImpulsePeakIndex)*1000d/rate;
+        double range = Number(RangeCombo);
+        bool perFrequency = NormCombo.SelectedIndex == 0;
+        double span = Number(SpanCombo);
+        DecayGrid? grid;
+        if (span == 0)
+        {
+            if (!ReferenceEquals(m,_cachedMeasurement))
+            {
+                _cachedDecay = HeadphoneDecayAnalyzer.Analyze([m]);
+                _cachedMeasurement = m;
+            }
+            grid = _bass ? _cachedDecay?.BassGrid : _cachedDecay?.HighGrid;
+            if (grid == null)
+            {
+                Empty($"峰后记录 {available:0.##} ms，可分析的时间或频率范围不足以显示此预设。");
+                return;
+            }
+            if (range != 40 || !perFrequency)
+            {
+                double requested = _bass ? Math.Min(40,Math.Floor(available*.48)) : Math.Min(5,Math.Floor(available*.5));
+                double window = Math.Min(_bass ? 38 : 15,available-requested-.15);
+                grid = ResponseTimeAnalysis.ComputeCumulativeSpectralDecay(ir,m.ImpulsePeakIndex,rate,requested,range,
+                    grid.TimesMs.Count,grid.FrequenciesHz.Count,grid.FrequenciesHz[0],grid.FrequenciesHz[^1],perFrequency,window);
+            }
+            else StatusText.Text = _bass ? _cachedDecay!.BassConclusion : _cachedDecay!.HighConclusion;
         }
         else
         {
-            grid = m!.Decay!;
+            grid = ResponseTimeAnalysis.ComputeCumulativeSpectralDecay(ir,m.ImpulsePeakIndex,rate,span,range,56,180,20,20000,perFrequency);
         }
-
-        Heatmap.Waterfall3D = View3DRadio.IsChecked == true;
-        Heatmap.SubtitleText = $"{_session.HeadphoneName} · {choice.Label} · {spanMs:0} ms / -{rangeDb:0} dB";
+        if (grid.TimesMs.Count < 2 || grid.FrequenciesHz.Count < 2)
+        {
+            Empty("有效脉冲过短，无法计算当前范围的衰减。");
+            return;
+        }
+        var f = grid.FrequenciesHz;
+        var t = grid.TimesMs;
+        HeaderInfoText.Text = $"{f[0]:0.#}–{f[^1]:0.#} Hz   /   {t[0]:0.##}–{t[^1]:0.##} ms";
+        Heatmap.SubtitleText = $"{choice.Label} · M1 · {(perFrequency ? "各频点峰值" : "全局峰值")}归一";
         Heatmap.SetData(grid);
-        MethodInfoText.Text = grid.Method + "。拖动 3D 图可调整透视倾角，双击复位；低频衰减受有限时间窗分辨率限制，不等于空间混响时间。";
-
-        var gd = m.GroupDelayMs.Select(p => new CurvePoint(p.Frequency, p.ValueDb)).ToList();
-        GroupDelayChart.YLabel = "ms re 1kHz";
-        GroupDelayChart.YMinDb = -10;
-        GroupDelayChart.YMaxDb = 10;
-        GroupDelayChart.SetData(new[] { new ChartSeries { Label = $"{choice.Label} 群延迟（相对 1kHz）", Points = gd, Color = Color.FromRgb(150, 214, 255), Thickness = 1.9 } });
-
-        HeaderInfoText.Text = $"{m.ModeLabel} · {m.OutputSampleRate} Hz · {m.Timestamp:HH:mm:ss}";
-        string wav = string.IsNullOrWhiteSpace(m.WavPath) ? "未保存" : m.WavPath!;
-        DetailsText.Text = $"质量：{m.Quality} · 峰值 {m.PeakDb:0.0} dBFS · SNR {m.SnrDb:0.0} dB{(m.RepeatCount >= 2 ? $"（已 {m.RepeatCount} 次相干平均）" : "")}；IR {m.ImpulseResponse.Count} 点（峰值位置 {m.ImpulsePeakIndex}，采样率 {m.OutputSampleRate} Hz），相位 {m.PhaseDegrees.Count} 点，群延迟 {m.GroupDelayMs.Count} 点，CSD {grid.FrequenciesHz.Count}×{grid.TimesMs.Count}。\n" +
-            RepeatabilityLine(choice) + "\n" +
-            $"原始采集：{wav}\n" +
-            "说明：CSD 是耳机在人工耳参考点处的累积频谱衰减，能直观定位共振峰余振（拖尾越长颜色越暖）；M1 反卷积仅对同设备/同步时钟有效。";
-        OpenWavButton.IsEnabled = !string.IsNullOrWhiteSpace(wav) && File.Exists(wav);
+        MethodInfoText.Text = grid.Method + "。时间零点为脉冲峰。拖动可调整 3D 视角，双击复位。";
+        DetailsText.Text = $"M1 · {rate} Hz · 峰后记录 {available:0.##} ms · 脉冲 {ir.Count} 点 · 群延迟 {m.GroupDelayMs.Count} 点 · 衰减图 {f.Count} 个频点 × {t.Count} 个时刻。\n"
+            + $"峰值 {m.PeakDb:0.0} dBFS · {(m.RepeatCount>1 ? "估算信噪比" : "信噪比")} {m.SnrDb:0.0} dB。低频分辨率受分析窗长度限制。\n"
+            + RepeatabilityLine(choice);
     }
 
     private string RepeatabilityLine(SideChoice choice)
@@ -103,9 +169,9 @@ public partial class TimeAnalysisWindow : Window
         {
             double snrGain = 10.0 * Math.Log10(m.RepeatCount);
             if (m.RepeatStdMeanDb >= 0)
-                parts.Add($"同位连测平均（本次自动 {m.RepeatCount} 次 · IR 信噪比约 +{snrGain:0.0} dB）：100 Hz–8 kHz 采集波动 平均 {m.RepeatStdMeanDb:0.00} dB · P95 {m.RepeatStdP95Db:0.00} dB · 最大 {m.RepeatStdMaxDb:0.00} dB。");
+                parts.Add($"同位连测平均（本次自动 {m.RepeatCount} 次 · 非相关噪声下信噪比理论改善约 +{snrGain:0.0} dB）：100 Hz–8 kHz 采集波动 平均 {m.RepeatStdMeanDb:0.00} dB · P95 {m.RepeatStdP95Db:0.00} dB · 最大 {m.RepeatStdMaxDb:0.00} dB。");
             else
-                parts.Add($"同位连测平均（本次自动 {m.RepeatCount} 次 · IR 信噪比约 +{snrGain:0.0} dB）。");
+                parts.Add($"同位连测平均（本次自动 {m.RepeatCount} 次 · 非相关噪声下信噪比理论改善约 +{snrGain:0.0} dB）。");
         }
 
         bool left = ReferenceEquals(m, _session.Left);
@@ -113,7 +179,7 @@ public partial class TimeAnalysisWindow : Window
         int n = hist.Count;
         if (n < 2)
         {
-            parts.Add("重戴一致性（不影响单次 CSD 瀑布图）：目前只有 1 组历史记录；如想对比不同佩戴位置的差异，可在取下重戴后再测几组。");
+            parts.Add("重戴一致性（不影响单次 CSD 瀑布图）：目前不足 2 组历史记录；如想对比不同佩戴位置的差异，可在取下重戴后再测几组。");
         }
         else
         {

@@ -234,7 +234,7 @@ public partial class TuningView : UserControl
             else if (!_source.EndsWith(" · 手调", StringComparison.Ordinal)) _source += " · 手调";
         }
         _suppressSessionEvent = true;
-        try { _session.SetEq(_bands.Select(b => b.ToModel()).ToList(), _preampDb, _source, false, autoSave, pushUndo: pushUndo); }
+        try { _session.SetEq(_bands.Select(b => b.ToModel()).ToList(), _preampDb, _source, false, autoSave, pushUndo: pushUndo, manualEdit: true); }
         finally { _suppressSessionEvent = false; }
         if (rebuildRows) RebuildRows();
         UpdateAll();

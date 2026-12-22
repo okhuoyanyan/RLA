@@ -21,14 +21,12 @@ public partial class HomeView : UserControl
 
     private readonly EarLabSession _session;
     private Phase _phase = Phase.ReadyLeft;
-    private bool _busy, _subscribed, _autoRecoveryTried, _uiReady, _syncingControls;
+    private bool _busy, _subscribed, _uiReady, _syncingControls;
     private string _progressText = "";
     private string? _error;
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _liveFitCts;
     private GuidedFitOutcome? _lastFit;
-    private string? _lastUiTargetId;
-
     private readonly Dictionary<string, double> _toneSliderValues = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, double> _fittedToneGains = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Slider> _toneSliderControls = new(StringComparer.OrdinalIgnoreCase);
@@ -77,6 +75,7 @@ public partial class HomeView : UserControl
 
     private void Unsubscribe()
     {
+        _cts?.Cancel();
         if (!_subscribed) return;
         _subscribed = false;
         _session.MeasurementsChanged -= OnSessionChanged;
@@ -92,20 +91,13 @@ public partial class HomeView : UserControl
 
     public void OnActivated()
     {
-        var id = _session.ActiveTarget?.Id ?? "";
-        if (_lastUiTargetId != null && _lastUiTargetId != id && !_busy)
-        {
-            _error = null; _autoRecoveryTried = true;
-            if (IsAutoSource(_session.CurrentEqSource) && _phase == Phase.Completed && HasActiveTune(_session))
-                _ = FinishOnlyAsync();
-            else if (_phase == Phase.Completed)
-            {
-                SetExportStatus("已切换目标曲线；点「按当前目标重新拟合」即可按新目标重算。", false);
-                ExportStatusText.Foreground = (Brush)FindResource("GoldBrush");
-            }
-        }
-        _lastUiTargetId = id;
+        if (_session.ActiveSpeakerBridgeSlot >= 0) _session.SelectHeadphonePlayback();
         RefreshAll();
+        if (_session.PendingTargetFit)
+        {
+            _session.PendingTargetFit = false;
+            ApplyFastToneOrTargetFit(_session.StereoMatchEnabled, false);
+        }
     }
 
     private void OnUndoRedoChanged()
@@ -122,7 +114,11 @@ public partial class HomeView : UserControl
 
     private void HandleSessionChanged()
     {
-        if (!_isApplyingLiveFit) CancelLiveToneSync();
+        if (!_isApplyingLiveFit)
+        {
+            _fittedToneGains = new(_session.ToneSliderGains);
+            _lastFit = null;
+        }
         if (_busy) { UpdateUi(); return; }
         RefreshAll();
     }
@@ -166,7 +162,7 @@ public partial class HomeView : UserControl
     {
         bool left = GuidedAutoRunner.IsUsable(_session.Left);
         bool right = GuidedAutoRunner.IsUsable(_session.Right);
-        if ((left || right) && HasActiveTune(_session)) _phase = Phase.Completed;
+        if ((left && right) || ((left || right) && _session.SingleSideComplete)) _phase = Phase.Completed;
         else if (left && !right) _phase = Phase.AwaitingRight;
         else _phase = Phase.ReadyLeft;
     }
@@ -177,13 +173,6 @@ public partial class HomeView : UserControl
         SyncPhaseFromSession();
         _error = null;
         UpdateUi();
-        bool bothValid = GuidedAutoRunner.IsUsable(_session.Left) && GuidedAutoRunner.IsUsable(_session.Right);
-        bool pristine = !HasActiveTune(_session) && _session.SavedVersion == null && IsPristineSource(_session.CurrentEqSource);
-        if (bothValid && pristine && !_autoRecoveryTried)
-        {
-            _autoRecoveryTried = true;
-            _ = FinishOnlyAsync();
-        }
     }
 
     private void UpdateUi()
@@ -193,7 +182,7 @@ public partial class HomeView : UserControl
         {
             LoudnessMatchCheck.IsChecked = _session.Settings.LoudnessMatchAbcd;
             StereoMatchCheck.IsChecked = _session.StereoMatchEnabled;
-            StereoMatchCheck.IsEnabled = !_busy && GuidedAutoRunner.IsUsable(_session.Left) && GuidedAutoRunner.IsUsable(_session.Right);
+            StereoMatchCheck.IsEnabled = !_busy && _session.ActiveTarget != null && GuidedAutoRunner.IsUsable(_session.Left) && GuidedAutoRunner.IsUsable(_session.Right);
         }
         finally { _syncingControls = false; }
 
@@ -218,7 +207,7 @@ public partial class HomeView : UserControl
     private void SyncTargets()
     {
         var t = _session.ActiveTarget;
-        TargetPickerButton.Content = t == null ? "选择调音目标…  ▾" : $"{t.Name}  ▾";
+        TargetPickerButton.Content = t == null ? (_session.TargetId.Length == 0 ? "无 · 选择目标曲线  ▾" : "曲线不可用  ▾") : $"{t.Name}  ▾";
         TargetPickerButton.ToolTip = t == null
             ? "打开调音目标中心，查看每条参考标准的详细介绍或进入 OPRA 耳机曲线库。"
             : $"当前：{t.Group} · {t.Name}\n{t.FitFor}\n点击更换标准或进入 OPRA 耳机曲线库。";
@@ -234,11 +223,11 @@ public partial class HomeView : UserControl
         DeviceLine.ToolTip = $"输出：{output?.Name ?? "未选择"}\n输入：{input?.Name ?? "未选择"}";
         string sys = _session.MeasurementSystem switch
         {
-            CaptureSystemKind.Stereo => "双声道系统 · 双耳同时测",
-            CaptureSystemKind.Mono => "单声道系统 · 左右依次测",
-            _ => "开始后自动识别测量系统"
+            CaptureSystemKind.Stereo => "双耳同步 · 开始时检查左右通道",
+            CaptureSystemKind.Mono => "单耳轮测 · " + (_session.Calibration == null ? "未校准" : "已校准"),
+            _ => "请选择单耳或双耳人工耳"
         };
-        DeviceState.Text = output == null || input == null ? "请连接设备" : (_session.Calibration == null ? "未找到校准文件" : sys + " · 已就绪");
+        DeviceState.Text = output == null || input == null ? "请连接设备" : sys;
     }
 
     private static string ShortDevice(string name)
@@ -275,7 +264,7 @@ public partial class HomeView : UserControl
     {
         var leftOk = GuidedAutoRunner.IsUsable(_session.Left);
         var rightOk = GuidedAutoRunner.IsUsable(_session.Right);
-        var target = _session.ActiveTarget ?? _session.Targets.FirstOrDefault();
+        var target = _session.ActiveTarget;
         bool hasAny = leftOk || rightOk;
         bool hasSliderOffset = _toneSliderValues.Values.Any(v => Math.Abs(v) >= 0.05);
         var enabled = _session.CurrentBands.Where(b => b.Enabled).ToList();
@@ -287,19 +276,13 @@ public partial class HomeView : UserControl
         ShowEffectiveTargetCheck.Visibility = hasSliderOffset ? Visibility.Visible : Visibility.Collapsed;
         ShowPredCheck.Visibility = predAvailable ? Visibility.Visible : Visibility.Collapsed;
 
-        if (target == null)
-        {
-            Chart.SetData(Array.Empty<ChartSeries>());
-            return;
-        }
-
         var list = new List<ChartSeries>();
-        var effectiveTarget = hasSliderOffset ? ToneSliderLibrary.Apply(target.Points, _toneSliderValues) : target.Points;
-
-        if (ShowTargetCheck.IsChecked != false)
+        ShowTargetCheck.Visibility = target == null ? Visibility.Collapsed : Visibility.Visible;
+        if (target == null) ShowEffectiveTargetCheck.Visibility = Visibility.Collapsed;
+        if (target != null && ShowTargetCheck.IsChecked != false)
             list.Add(Series("标准目标", target.Points, Color.FromRgb(244, 199, 90), true, 1.6));
-        if (hasSliderOffset && ShowEffectiveTargetCheck.IsChecked != false)
-            list.Add(Series("听感后目标", effectiveTarget, Color.FromRgb(255, 174, 82), true, 2.0));
+        if (target != null && hasSliderOffset && ShowEffectiveTargetCheck.IsChecked != false)
+            list.Add(Series("听感后目标", ToneSliderLibrary.Apply(target.Points, _toneSliderValues), Color.FromRgb(255, 174, 82), true, 2.0));
 
         if (leftOk && ShowLeftCheck.IsChecked != false)
             list.Add(Series("左耳", _session.Left!.SmoothCalibrated, Color.FromRgb(93, 183, 255), false, 1.6));
@@ -347,7 +330,7 @@ public partial class HomeView : UserControl
                 {
                     StepText.Text = "双耳同时测";
                     HeadlineText.Text = "准备测双耳";
-                    InstructionText.Text = "左右耳塞放好后开始；未测前也可先用右侧听感调音台实时试听";
+                    InstructionText.Text = "摘下耳机，左右各装入一只。先检查串音，再同步测量频响。";
                 }
                 else if (sysKind == CaptureSystemKind.Mono)
                 {
@@ -357,9 +340,9 @@ public partial class HomeView : UserControl
                 }
                 else
                 {
-                    StepText.Text = "自动识别";
+                    StepText.Text = "选择夹具";
                     HeadlineText.Text = "先放好耳塞";
-                    InstructionText.Text = "单声道先测左耳；双声道同时测。没接人工耳也可直接拖动右侧拉杆调音";
+                    InstructionText.Text = "先摘下耳机。按夹具数量选测量方式，双耳同测会先检查两路输入。";
                 }
                 break;
             case Phase.AwaitingRight:
@@ -370,10 +353,16 @@ public partial class HomeView : UserControl
             case Phase.Completed:
                 StepText.Text = "完成";
                 HeadlineText.Text = _session.StereoMatchEnabled ? "调音已就绪 · 双耳独立修正" : "调音已就绪";
-                InstructionText.Text = "拖动右侧拉条可即时改变曲线与声音；全部修改自动存入当前 A/B/C/D 槽";
+                InstructionText.Text = "拖动右侧滑杆即可试听，调整会随当前方案自动保存到项目。";
                 break;
         }
         TargetPickerButton.IsEnabled = !_busy;
+        ChangeDeviceButton.IsEnabled = !_busy;
+        ChooseFixtureButton.IsEnabled = !_busy && _phase != Phase.AwaitingRight;
+        StopCaptureButton.Visibility = _busy ? Visibility.Visible : Visibility.Collapsed;
+        StopCaptureButton.IsEnabled = _cts?.IsCancellationRequested == false;
+        RemoveTargetButton.IsEnabled = !_busy && _session.TargetId.Length > 0;
+        RefitButton.IsEnabled = !_busy && _session.ActiveTarget != null;
         if (_busy)
         {
             InstructionText.Text = _progressText.Contains("识别", StringComparison.Ordinal) ? "正在识别测量系统…" : "正在处理，请稍候…";
@@ -440,7 +429,7 @@ public partial class HomeView : UserControl
         }
         else
         {
-            ResultTitleText.Text = isAuto ? "实时方案已就绪" : "调音方案已就绪";
+            ResultTitleText.Text = _session.CurrentBands.Count == 0 ? "测量完成 · 原声" : isAuto ? "实时方案已就绪" : "调音方案已就绪";
             ResultBodyText.Text = $"{_session.CurrentBands.Count} 段 EQ · {_session.CurrentEqSource}";
             ResultFootText.Text = _session.StereoMatchEnabled ? $"已启用左右独立修正（平衡 {_session.ChannelBalanceDb:+0.0;-0.0;0.0} dB）" : "";
         }
@@ -483,17 +472,29 @@ public partial class HomeView : UserControl
         await RunLeftAsync();
     }
 
+    private void StopCapture_Click(object sender, RoutedEventArgs e)
+    {
+        StopCaptureButton.IsEnabled = false;
+        SetProgress("正在停止…");
+        _cts?.Cancel();
+    }
+
+    private void ChooseFixture_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_busy && AskMeasureMode()) SetExportStatus("人工耳已选择，开始测量后生效。");
+    }
+
     private bool AskMeasureMode()
     {
         var outDev = _session.RenderDevices.FirstOrDefault(d => d.Id == _session.OutputDeviceId);
         var inDev = _session.CaptureDevices.FirstOrDefault(d => d.Id == _session.InputDeviceId);
         if (outDev == null || inDev == null)
         {
-            _error = "请先在右上角「更换」中连接可用的耳机输出与人工耳输入设备。";
+            _error = "请先在右上角「硬件设置」中连接可用的耳机输出与人工耳输入设备。";
             UpdateUi();
             return false;
         }
-        var dlg = new MeasureModeDialog(outDev.Name, inDev.Name, Math.Max(1, inDev.Channels), _session.MeasurementSystem)
+        var dlg = new MeasureModeDialog(outDev.Name, inDev.Name, Math.Max(1, inDev.Channels), _session.MeasurementSystem, _session)
         {
             Owner = Window.GetWindow(this)
         };
@@ -512,92 +513,86 @@ public partial class HomeView : UserControl
 
     private async Task RunLeftAsync()
     {
-        BeginBusy("正在准备测量…"); _phase = Phase.ReadyLeft; _lastFit = null; _autoRecoveryTried = false;
+        BeginBusy("正在准备测量…"); _phase = Phase.ReadyLeft; _lastFit = null;
         ExportStatusText.Text = ""; ResetLegendChecks(); UpdateUi();
-        var snapshot = _session.BuildProject();
-        bool resetDone = false, keepNew = false;
-        void RollBackOrRestoreView()
-        {
-            if (resetDone && !keepNew) _session.RestoreProjectSnapshot(snapshot);
-            keepNew = true; _lastFit = null; _autoRecoveryTried = true;
-            SyncPhaseFromSession();
-        }
         try
         {
+            _session.FlushEdits();
             if (_session.MeasurementSystem == CaptureSystemKind.Unknown)
             {
                 _error = "请先选择单耳轮流测试或双耳同步测试。";
-                RollBackOrRestoreView();
                 return;
             }
-            _session.ResetGuidedRun(); resetDone = true; UpdateUi();
+            // 等到新数据通过检查才归档上一组，取消和试音失败时原调音、撤销栈均不变。
             if (_session.MeasurementSystem == CaptureSystemKind.Stereo)
             {
                 var stereo = await GuidedAutoRunner.MeasureStereoAsync(_session, SetProgress, _cts!.Token);
-                if (!stereo.Success) { _error = stereo.Message; RollBackOrRestoreView(); return; }
-                keepNew = true; _phase = Phase.Completed;
+                if (!stereo.Success) { _error = stereo.Message; return; }
+                _cts.Token.ThrowIfCancellationRequested();
+                _session.ResetGuidedRun();
                 _session.SetMeasurement(stereo.Measurement!);
                 _session.SetMeasurement(stereo.RightMeasurement!);
                 await FinishCoreAsync();
                 return;
             }
             var outcome = await GuidedAutoRunner.MeasureSideAsync(_session, ChannelSide.Left, SetProgress, _cts!.Token);
-            if (!outcome.Success) { _error = outcome.Message; RollBackOrRestoreView(); return; }
-            keepNew = true; _phase = Phase.AwaitingRight;
+            if (!outcome.Success) { _error = outcome.Message; return; }
+            _cts.Token.ThrowIfCancellationRequested();
+            _session.ResetGuidedRun();
             _session.SetMeasurement(outcome.Measurement!);
         }
-        catch (Exception ex) { _error = "测量时遇到问题：" + ex.Message; if (!keepNew) RollBackOrRestoreView(); }
-        finally { EndBusy(); }
+        catch (OperationCanceledException) { _error = "已停止测量。"; }
+        catch (Exception ex) { _error = "测量时遇到问题：" + ex.Message; }
+        finally { SyncPhaseFromSession(); EndBusy(); }
     }
 
     private async Task RunRightAsync()
     {
         if (!GuidedAutoRunner.IsUsable(_session.Left)) { _phase = Phase.ReadyLeft; UpdateUi(); return; }
-        BeginBusy("正在准备右耳测量…"); _autoRecoveryTried = true; _lastFit = null; UpdateUi();
-        bool measured = false;
+        BeginBusy("正在准备右耳测量…"); _lastFit = null; UpdateUi();
         try
         {
+            var left = _session.Left!;
+            if (left.OutputDeviceId != _session.OutputDeviceId || left.InputDeviceId != _session.InputDeviceId)
+            {
+                _error = "设备已改变。请在硬件设置中选回测左耳的设备，或先保留左耳再重新测量。";
+                return;
+            }
             var outcome = await GuidedAutoRunner.MeasureSideAsync(_session, ChannelSide.Right, SetProgress, _cts!.Token);
-            if (!outcome.Success) { _error = outcome.Message; _phase = Phase.AwaitingRight; return; }
-            _phase = Phase.AwaitingRight;
+            if (!outcome.Success) { _error = outcome.Message; return; }
+            _cts.Token.ThrowIfCancellationRequested();
+            if (left != _session.Left || !MeasurementReview.SameSetup(left, outcome.Measurement!))
+            {
+                _error = "测量条件已改变，未合并两耳。请统一设备和测量模式后再试。";
+                return;
+            }
             _session.SetMeasurement(outcome.Measurement!);
-            measured = true;
             await FinishCoreAsync();
         }
-        catch (Exception ex) { _error = "测量时遇到问题：" + ex.Message; _phase = Phase.AwaitingRight; }
-        finally { if (!measured && _phase != Phase.AwaitingRight) _phase = Phase.AwaitingRight; EndBusy(); }
+        catch (OperationCanceledException) { _error = "已停止测量。"; }
+        catch (Exception ex) { _error = "测量时遇到问题：" + ex.Message; }
+        finally { SyncPhaseFromSession(); EndBusy(); }
     }
 
-    private async Task FinishCoreAsync()
+    private Task FinishCoreAsync()
     {
-        _progressText = "正在瞬时拟合 EQ 曲线…";
-        ProgressText.Text = _progressText;
-        var gains = _toneSliderValues.Where(kv => Math.Abs(kv.Value) >= 0.05).ToDictionary(kv => kv.Key, kv => kv.Value);
-        var target = _session.ActiveTarget;
-        var effective = gains.Count > 0 && target != null ? ToneSliderLibrary.Apply(target.Points, gains) : null;
-        string? evalName = gains.Count > 0 && target != null ? $"{target.Name} · {ToneSliderLibrary.Describe(gains)}" : null;
-        var fit = await GuidedAutoRunner.FitWithDefaultsAsync(_session, _cts?.Token ?? CancellationToken.None, SetProgress,
-            effective, evalName, gains.Count > 0 ? "sliders" : null, gains.Count > 0 ? ToneSliderLibrary.Describe(gains) : null, 0, null,
-            gains.Count > 0 ? gains : null, _session.StereoMatchEnabled, runAcousticVerification: false);
-        if (fit.Success)
-        {
-            _lastFit = fit; _phase = Phase.Completed; _error = null; _autoRecoveryTried = true;
-            _fittedToneGains = new Dictionary<string, double>(gains, StringComparer.OrdinalIgnoreCase);
-        }
-        else
-        {
-            _error = fit.Message;
-            _phase = (GuidedAutoRunner.IsUsable(_session.Left) && !GuidedAutoRunner.IsUsable(_session.Right)) ? Phase.AwaitingRight : _phase;
-        }
+        CancelLiveToneSync();
+        _phase = Phase.Completed; _error = null; _lastFit = null;
+        _session.InitializePresetsFromMeasurement(_session.Right == null);
+        SetExportStatus(_session.SaveError ?? "四套均为原声，任选一套开始调整。", _session.SaveError != null);
+        if (_session.Right != null)
+            MeasurementReview.Completed(this, _session, message => SetExportStatus(message, true));
+        return Task.CompletedTask;
     }
 
-    private async Task FinishOnlyAsync()
+    private void RemoveTarget_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
-        BeginBusy("正在生成调音方案…"); UpdateUi();
-        try { await FinishCoreAsync(); }
-        catch (Exception ex) { _error = "自动调音遇到问题：" + ex.Message; }
-        finally { EndBusy(); }
+        if (!_busy) _session.SetActiveTarget(null);
+    }
+
+    private void RestoreOriginal_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_busy) _session.ClearAbcdSlot(_session.ActiveAbcdSlot);
     }
 
     private async void SealCheckButton_Click(object sender, RoutedEventArgs e)
@@ -606,8 +601,10 @@ public partial class HomeView : UserControl
         BeginBusy("正在进行 1 秒佩戴气密性预检（60 Hz + 1 kHz）…"); UpdateUi();
         try
         {
-            var res = await _session.Audio.CheckSealAsync(_session.OutputDeviceId, _session.InputDeviceId, ChannelSide.Left, 0.08, _session.Calibration, _cts!.Token);
-            SetExportStatus($"[{res.StatusLabel}] {res.Message}", !res.HasSignal || !res.Sealed);
+            var calibration = _session.MeasurementSystem == CaptureSystemKind.Stereo
+                ? _session.GetStereoCalibration().Left : _session.Calibration;
+            var res = await _session.Audio.CheckSealAsync(_session.OutputDeviceId, _session.InputDeviceId, ChannelSide.Left, 0.08, calibration, _cts!.Token);
+            SetExportStatus($"左耳 · {res.StatusLabel}  {res.Message}", !res.HasSignal || !res.Sealed);
         }
         catch (Exception ex) { SetExportStatus("气密性检测异常：" + ex.Message, true); }
         finally { EndBusy(); }
@@ -615,7 +612,7 @@ public partial class HomeView : UserControl
 
     private void SecondaryButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_busy && _phase == Phase.AwaitingRight) _ = FinishOnlyAsync();
+        if (!_busy && _phase == Phase.AwaitingRight) _ = FinishCoreAsync();
     }
 
     private void ChangeDeviceButton_Click(object sender, RoutedEventArgs e)
@@ -667,6 +664,12 @@ public partial class HomeView : UserControl
             _syncingControls = true; StereoMatchCheck.IsChecked = false; _syncingControls = false;
             return;
         }
+        if (_session.ActiveTarget == null)
+        {
+            SetExportStatus("请先选择目标曲线。", true);
+            _syncingControls = true; StereoMatchCheck.IsChecked = false; _syncingControls = false;
+            return;
+        }
         ApplyFastToneOrTargetFit(enableStereoMatch: true, pushUndo: true);
         SetExportStatus($"已开启左右独立修正（建议声道平衡 {_session.ChannelBalanceDb:+0.0;-0.0;0.0} dB）。", false);
     }
@@ -686,8 +689,8 @@ public partial class HomeView : UserControl
     private void RefitButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        _error = null; _autoRecoveryTried = true; _lastFit = null;
-        _ = FinishOnlyAsync();
+        _error = null; _lastFit = null;
+        if (_session.ActiveTarget != null) ApplyFastToneOrTargetFit(_session.StereoMatchEnabled, true);
     }
 
     private void ExportMenuButton_Click(object sender, RoutedEventArgs e)
@@ -774,14 +777,38 @@ public partial class HomeView : UserControl
         ProjectFileContextMenu.IsOpen = true;
     }
 
+    private void History_Open(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem menu || !ReferenceEquals(e.OriginalSource, menu)) return;
+        menu.Items.Clear();
+        foreach (var group in _session.PreviousGroups.AsEnumerable().Reverse())
+        {
+            var item = new MenuItem { Header = $"{group.ProjectName} · {group.AbcdSlots.FirstOrDefault()?.SavedAt:yyyy-MM-dd HH:mm} · {group.HeadphoneName}" };
+            item.Click += (_, _) =>
+            {
+                _session.RestoreGroup(group);
+                ProjectNameBox.Text = _session.ProjectName;
+            };
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "暂无历史测量", IsEnabled = false });
+    }
+
+    internal void SaveByShortcut() => SaveProjectButton_Click(this, new RoutedEventArgs());
+
     private void SaveProjectButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
         try
         {
+            _session.FlushEdits();
             CommitProjectName();
-            var path = ProjectFileDialogs.SaveAs(_session);
-            if (path != null) SetExportStatus("工程已保存：" + path);
+            bool copy = (sender as MenuItem)?.Tag as string == "copy";
+            var path = copy ? null : _session.ProjectPath;
+            if (path != null) _session.AutoSave();
+            else path = ProjectFileDialogs.SaveAs(_session, copy);
+            if (!copy && _session.SaveError != null) { SetExportStatus(_session.SaveError, true); return; }
+            if (path != null) SetExportStatus((copy ? "已另存副本：" : "工程已保存：") + path);
         }
         catch (Exception ex) { SetExportStatus("保存工程失败：" + ex.Message, true); }
     }
@@ -791,7 +818,7 @@ public partial class HomeView : UserControl
         if (_busy) return;
         try
         {
-            _lastFit = null; _autoRecoveryTried = false; _error = null;
+            _lastFit = null; _error = null;
             var path = ProjectFileDialogs.LoadFrom(_session);
             if (path != null)
             {
@@ -822,7 +849,7 @@ public partial class HomeView : UserControl
     private void TimeAnalysisButton_Click(object sender, RoutedEventArgs e) =>
         new TimeAnalysisWindow(_session) { Owner = Window.GetWindow(this) }.ShowDialog();
 
-    // ---------------- ABCD 即时自动保存对比槽 + 等响盲听 ----------------
+    // ---------------- ABCD 即时自动保存方案 + 等响盲听 ----------------
 
     private Button[] AbcdButtons => new[] { Abcd0Button, Abcd1Button, Abcd2Button, Abcd3Button };
 
@@ -855,7 +882,7 @@ public partial class HomeView : UserControl
             topRow.Children.Add(dot); topRow.Children.Add(title);
 
             string sub = !s.IsSaved
-                ? "+ 空白对比槽"
+                ? "+ 空白方案"
                 : ShortSlotLabel(s.Name, s.TargetName);
             var subBlock = new TextBlock
             {
@@ -870,8 +897,8 @@ public partial class HomeView : UserControl
             b.BorderBrush = isActive ? (Brush)FindResource("AccentBrush") : new SolidColorBrush(Color.FromRgb(42, 61, 88));
             b.Background = isActive ? new SolidColorBrush(Color.FromRgb(18, 45, 68)) : new SolidColorBrush(Color.FromRgb(20, 37, 59));
             b.ToolTip = !s.IsSaved
-                ? $"{letter} 槽目前为空：点击立即从当前方案新建对比，所有后续调整会自动保存。"
-                : $"{letter} · {s.Name}\n目标：{s.TargetName}\n状态：{s.Source}\n保存：{s.SavedAt:MM-dd HH:mm}\n左键热切试听（数字键 1–4 同样有效）· 右键可重命名/复制/清空";
+                ? $"{letter} 原声"
+                : $"{letter} · {s.Name}\n目标：{s.TargetName}\n状态：{s.Source}\n保存：{s.SavedAt:MM-dd HH:mm}\n左键热切试听（数字键 1–4 同样有效）· 右键可重命名/复制/恢复原声";
             b.IsEnabled = !_busy;
         }
         BlindTestButton.IsEnabled = !_busy && _session.AbcdSlots.Count(s => s.IsSaved) >= 2;
@@ -888,12 +915,6 @@ public partial class HomeView : UserControl
     {
         if (_busy || sender is not Button b || b.Tag is not string tag || !int.TryParse(tag, out int i)) return;
         if (_session.AbcdSlots.Count < 4) return;
-        if (!_session.AbcdSlots[i].IsSaved)
-        {
-            _session.CopyCurrentToSlot(i);
-            SetExportStatus($"已在 {EarLabSession.SlotLetter(i)} 槽创建对比方案，后续改动将实时自动保存。", false);
-            return;
-        }
         _lastFit = null;
         _session.LoadAbcdSlot(i);
     }
@@ -902,7 +923,7 @@ public partial class HomeView : UserControl
     {
         if (sender is not MenuItem mi || mi.Tag is not string tag || !int.TryParse(tag, out int i)) return;
         var slot = _session.AbcdSlots[i];
-        string? input = PromptText("重命名对比方案", $"请输入 {EarLabSession.SlotLetter(i)} 槽显示名称：", slot.IsSaved ? slot.Name : $"{EarLabSession.SlotLetter(i)} 方案");
+        string? input = PromptText("重命名对比方案", $"请输入 {EarLabSession.SlotLetter(i)} 方案显示名称：", slot.IsSaved ? slot.Name : $"{EarLabSession.SlotLetter(i)} 方案");
         if (!string.IsNullOrWhiteSpace(input)) _session.RenameAbcdSlot(i, input);
     }
 
@@ -911,6 +932,7 @@ public partial class HomeView : UserControl
         if (sender is not MenuItem mi || mi.Tag is not string tag) return;
         var parts = tag.Split("->");
         if (parts.Length != 2 || !int.TryParse(parts[0], out int src) || !int.TryParse(parts[1], out int dst)) return;
+        if (_session.AbcdSlots[dst].Bands.Count > 0 && !RlaDialog.Confirm(Window.GetWindow(this), "覆盖方案", "确认替换该方案的调音？", "替换", "取消")) return;
         if (_session.AbcdSlots[src].IsSaved) _session.LoadAbcdSlot(src);
         _session.CopyCurrentToSlot(dst);
         SetExportStatus($"已将 {EarLabSession.SlotLetter(src)} 复制到 {EarLabSession.SlotLetter(dst)}。", false);
@@ -1304,29 +1326,25 @@ public partial class HomeView : UserControl
 
     private void ScheduleLiveToneSync()
     {
-        _liveFitCts?.Cancel();
-        _liveFitCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _liveFitCts = cts;
-        _ = Task.Run(async () =>
+        if (_session.ActiveTarget == null)
         {
-            try
-            {
-                await Task.Delay(75, cts.Token);
-                await Dispatcher.InvokeAsync(() => ApplyFastToneOrTargetFit(_session.StereoMatchEnabled, pushUndo: false, cts.Token));
-            }
-            catch (OperationCanceledException) { }
-        });
+            ApplyFastToneOrTargetFit(false, false);
+            return;
+        }
+        _session.AutoSyncActiveSlot();
+        _session.ScheduleSave();
+        ApplyFastToneOrTargetFit(_session.StereoMatchEnabled, false, delayed: true);
     }
 
-    private void ApplyFastToneOrTargetFit(bool enableStereoMatch, bool pushUndo, CancellationToken ct = default)
+    private void ApplyFastToneOrTargetFit(bool enableStereoMatch, bool pushUndo, bool delayed = false)
     {
         var gains = _toneSliderValues.Where(kv => Math.Abs(kv.Value) >= 0.05).ToDictionary(kv => kv.Key, kv => kv.Value);
         var avg = UsableAverage();
+        var manual = _session.ManualBands.Select(b => b.Clone()).ToList();
         var target = _session.ActiveTarget;
         if (avg == null || target == null)
         {
-            var direct = ToneSliderLibrary.ToDirectEqBands(gains);
+            var direct = manual.Concat(ToneSliderLibrary.ToDirectEqBands(gains)).Take(20).ToList();
             string desc = gains.Count > 0 ? $"实时听感 · {ToneSliderLibrary.Describe(gains)}" : "中性直通";
             _session.SetEq(direct, 0, desc, autoPreamp: true, autoSave: true, pushUndo: pushUndo);
             _fittedToneGains = new Dictionary<string, double>(gains, StringComparer.OrdinalIgnoreCase);
@@ -1336,14 +1354,20 @@ public partial class HomeView : UserControl
         var effective = gains.Count > 0 ? ToneSliderLibrary.Apply(target.Points, gains) : target.Points;
         int requested = _session.Settings.FitBands is 5 or 10 or 20 ? _session.Settings.FitBands : 20;
         var opts = new EqFitOptions { MaxBands = requested, SampleRate = 48000, FMin = 30, FMax = 10000, FillBands = true, ExtraBandMinImprovementDb = 0 };
+        var owner = _session.AbcdSlots[_session.ActiveAbcdSlot];
+        _liveFitCts = new CancellationTokenSource();
+        var ct = _liveFitCts.Token;
+        var stamp = owner.SavedAt;
         var snapshotGains = new Dictionary<string, double>(gains, StringComparer.OrdinalIgnoreCase);
         bool doStereo = enableStereoMatch && GuidedAutoRunner.IsUsable(_session.Left) && GuidedAutoRunner.IsUsable(_session.Right);
         var leftCurve = _session.Left?.SmoothCalibrated;
         var rightCurve = _session.Right?.SmoothCalibrated;
 
-        _ = Task.Run(() =>
+        var calculation = Task.Run(async () =>
         {
+            if (delayed) await Task.Delay(90, ct);
             ct.ThrowIfCancellationRequested();
+            if (owner.SavedAt != stamp) throw new OperationCanceledException(ct);
             var fit = EqOptimizer.Fit(avg, effective, opts);
             if (doStereo && leftCurve != null && rightCurve != null)
             {
@@ -1351,26 +1375,51 @@ public partial class HomeView : UserControl
                 return (fit, lf.Bands, rf.Bands, Math.Min(fit.PreampDb, safePreamp), recBal, true);
             }
             return (fit, new List<EqBand>(), new List<EqBand>(), fit.PreampDb, 0.0, false);
-        }, ct).ContinueWith(t =>
+        }, ct);
+        void CommitFit()
         {
-            if (t.IsCanceled || t.IsFaulted || ct.IsCancellationRequested) return;
-            var res = t.Result;
-            Dispatcher.BeginInvoke(() =>
+            if (!_session.PendingFits.TryGetValue(owner, out var latest) || latest != CommitFit) return;
+            _session.PendingFits.Remove(owner);
+            if (ct.IsCancellationRequested || !_session.AbcdSlots.Contains(owner) || owner.SavedAt != stamp) return;
+            try
             {
-                if (ct.IsCancellationRequested) return;
+                var res = calculation.GetAwaiter().GetResult();
+                List<EqBand> Combine(List<EqBand> bands) => manual.Concat(bands).Take(20).ToList();
+                var shared = Combine(res.fit.Bands);
+                var left = res.Item6 ? Combine(res.Item2) : new List<EqBand>();
+                var right = res.Item6 ? Combine(res.Item3) : new List<EqBand>();
+                double preamp = res.Item4;
+                if (manual.Count > 0)
+                    foreach (var bands in new[] { shared, left, right }.Where(x => x.Count > 0))
+                        preamp = Math.Min(preamp, EqMath.ComputeSafePreampDb(bands, 48000));
                 string label = snapshotGains.Count > 0 ? $"实时听感 · {ToneSliderLibrary.Describe(snapshotGains)}" : "实时听感 · 中性目标拟合";
+                // 切到别的字母时只完成原字母的计算，不改变正在听的方案。
+                if (owner != _session.AbcdSlots[_session.ActiveAbcdSlot])
+                {
+                    owner.Bands = shared; owner.LeftBands = left; owner.RightBands = right;
+                    owner.PreampDb = preamp; owner.ChannelBalanceDb = res.Item5;
+                    owner.StereoMatchEnabled = res.Item6;
+                    owner.Source = label; owner.Verification = null;
+                    owner.SavedAt = DateTimeOffset.Now;
+                    _session.ScheduleSave();
+                    return;
+                }
                 _fittedToneGains = snapshotGains;
                 _isApplyingLiveFit = true;
                 try
                 {
                     if (res.Item6)
-                        _session.SetStereoMatchedEq(res.fit.Bands, res.Item2, res.Item3, res.Item4, res.Item5, label, autoSave: true);
+                        _session.SetStereoMatchedEq(shared, left, right, preamp, res.Item5, label, autoSave: true, pushUndo: pushUndo);
                     else
-                        _session.SetEq(res.fit.Bands, res.fit.PreampDb, label, autoPreamp: false, autoSave: true, pushUndo: pushUndo);
+                        _session.SetEq(shared, preamp, label, autoPreamp: false, autoSave: true, pushUndo: pushUndo);
                 }
                 finally { _isApplyingLiveFit = false; }
-            });
-        });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { SetExportStatus("调音计算失败，保留原有声音。" + ex.Message, true); }
+        }
+        _session.PendingFits[owner] = CommitFit;
+        _ = calculation.ContinueWith(_ => Dispatcher.BeginInvoke(new Action(CommitFit)), TaskScheduler.Default);
     }
 
     private void SetToneSliderValues(IReadOnlyDictionary<string, double>? values)
@@ -1403,7 +1452,7 @@ public partial class HomeView : UserControl
 
         bool hasMeas = new[] { _session.Left, _session.Right }.Any(GuidedAutoRunner.IsUsable);
         foreach (var s in _toneSliderControls.Values) s.IsEnabled = !_busy;
-        ApplyToneSlidersButton.IsEnabled = !_busy && hasMeas && _phase == Phase.Completed;
+        ApplyToneSlidersButton.IsEnabled = !_busy && hasMeas && _phase == Phase.Completed && _session.ActiveTarget != null;
         ResetToneSlidersButton.IsEnabled = !_busy;
 
         if (_busy)
@@ -1419,12 +1468,12 @@ public partial class HomeView : UserControl
         else if (HasActiveTune(_session))
         {
             ToneSliderDirtyText.Text = "实时同步试听中";
-            ToneSliderStatusText.Text = hasMeas ? "拖动即实时更新曲线与试听；如需人工耳硬件确认请点下方「实测校验」" : "未接人工耳时同样可实时调音试听";
+            ToneSliderStatusText.Text = hasMeas ? (_session.ActiveTarget == null ? "已应用手动调音。选择目标曲线后可进行实测校验。" : "拖动即可试听，实测校验可检查调音效果。") : "未接人工耳时同样可实时调音试听";
         }
         else
         {
             ToneSliderDirtyText.Text = "拖动即可实时试听";
-            ToneSliderStatusText.Text = hasMeas ? "等待拟合" : "可先测量耳机，或直接拖动拉条听感调音";
+            ToneSliderStatusText.Text = hasMeas ? "可直接调节滑杆，或先选择目标曲线。" : "可先测量耳机，或直接拖动拉条听感调音";
         }
     }
 
@@ -1432,7 +1481,7 @@ public partial class HomeView : UserControl
     {
         if (_busy) return;
         ResetToneSlidersCore();
-        SetExportStatus("已将全部听感拉杆归零，恢复中性目标。", false);
+        SetExportStatus("已将全部听感滑杆归零。", false);
     }
 
     private void ResetToneSlidersCore()
@@ -1471,7 +1520,7 @@ public partial class HomeView : UserControl
                 hasGains ? gains : null, _session.StereoMatchEnabled, runAcousticVerification: true);
             if (outcome.Success)
             {
-                _lastFit = outcome; _phase = Phase.Completed; _error = null; _autoRecoveryTried = true;
+                _lastFit = outcome; _phase = Phase.Completed; _error = null;
                 _fittedToneGains = new Dictionary<string, double>(gains, StringComparer.OrdinalIgnoreCase);
             }
             else _error = outcome.Message;
@@ -1506,7 +1555,7 @@ public partial class HomeView : UserControl
         CommitProjectName();
         string newName = string.IsNullOrWhiteSpace(ProjectNameBox.Text) ? "未命名项目" : ProjectNameBox.Text.Trim();
         _session.NewProject(newName);
-        _lastFit = null; _autoRecoveryTried = false; _error = null;
+        _lastFit = null; _error = null;
         _fittedToneGains.Clear();
         ProjectNameBox.Text = _session.ProjectName;
         RefreshAll();

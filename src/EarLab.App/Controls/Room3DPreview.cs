@@ -13,7 +13,7 @@ namespace EarLab.App.Controls;
 /// - 完整建模层高、落地/脚架/桌面音箱、真实高音耳高、3D 家具遮挡射线（阻塞变红警告）
 /// - 真实标注吸音板（绿/青）、扩散体（金）、天花板吸音云与地面/桌面弹跳路径
 /// </summary>
-public sealed class Room3DPreview : Grid
+public sealed partial class Room3DPreview : Grid
 {
     private readonly Viewport3D _viewport;
     private readonly PerspectiveCamera _camera;
@@ -101,6 +101,7 @@ public sealed class Room3DPreview : Grid
             UpdateCameraAndOverlays();
         }));
         bar.Children.Add(MakeBarBtn("侧视高程声线", () => { _firstPersonMode = false; _panOffset = new Vector3D(); _yawDeg = 90; _pitchDeg = 14; _radius = Math.Max(4.8, _room.RoomWidthM * 1.45); UpdateCameraAndOverlays(); }));
+        _guideToolbar = bar;
         Children.Add(bar);
 
         _hudInfoText = new TextBlock
@@ -133,6 +134,7 @@ public sealed class Room3DPreview : Grid
                 Foreground = new SolidColorBrush(Color.FromRgb(198, 214, 232))
             }
         };
+        _guideLegend = legend;
         Children.Add(legend);
         RefreshModeButton();
 
@@ -466,6 +468,7 @@ public sealed class Room3DPreview : Grid
             var a = poly[i];
             var b = poly[(i + 1) % poly.Count];
             AddBeam(new Point3D(a.X, 0.01, a.Y), new Point3D(b.X, 0.01, b.Y), 0.022, Color.FromRgb(65, 105, 148));
+            if (_guided) continue;
             AddBeam(new Point3D(a.X, H, a.Y), new Point3D(b.X, H, b.Y), 0.018, Color.FromRgb(52, 85, 122));
             AddBeam(new Point3D(a.X, 0, a.Y), new Point3D(a.X, H, a.Y), 0.018, Color.FromRgb(52, 85, 122));
         }
@@ -473,13 +476,25 @@ public sealed class Room3DPreview : Grid
         // 3. 皇帝位沙发 + 实填耳朵高度标志球（可拖拽）
         var listener = RoomGeometryEngine.GetListenerPosition(_room);
         double earZ = Math.Clamp(_room.ListenerEarHeightM, 0.55, H - 0.25);
-        AddBox(new Point3D(listener.X, 0.22, listener.Y), 1.45, 0.44, 0.78, 0, Color.FromRgb(32, 55, 84), DragTargetKind.Listener, "LISTENER");
-        AddBox(new Point3D(listener.X, 0.56, listener.Y + 0.30), 1.45, 0.50, 0.18, 0, Color.FromRgb(38, 66, 98), DragTargetKind.Listener, "LISTENER");
-        AddBox(new Point3D(listener.X, earZ, listener.Y), 0.12, 0.15, 0.12, 0, Color.FromRgb(55, 214, 230), DragTargetKind.Listener, "LISTENER");
+        var micTip = _guided && SelectedMic is { } mic
+            ? new Point3D(mic.X, mic.Height, mic.Y)
+            : new Point3D(listener.X, earZ, listener.Y);
+        if (_guided)
+        {
+            AddSeat(listener);
+            AddMicrophone(micTip);
+        }
+        else
+        {
+            AddBox(new Point3D(listener.X, 0.22, listener.Y), 1.45, 0.44, 0.78, 0, Color.FromRgb(32, 55, 84), DragTargetKind.Listener, "LISTENER");
+            AddBox(new Point3D(listener.X, 0.56, listener.Y + 0.30), 1.45, 0.50, 0.18, 0, Color.FromRgb(38, 66, 98), DragTargetKind.Listener, "LISTENER");
+            AddBox(new Point3D(listener.X, earZ, listener.Y), 0.12, 0.15, 0.12, 0, Color.FromRgb(55, 214, 230), DragTargetKind.Listener, "LISTENER");
+        }
 
         // 4. 真实形态 3D 家具建模（茶几 / 书桌 / 多层器材架 / 书架 / 椅子）
         foreach (var obs in _room.Obstacles)
         {
+            if (_guided && _shot == 1) break;
             var alert = sim.ObstacleAlerts.FirstOrDefault(a => a.ObstacleId == obs.Id);
             Color oc = alert?.DirectPathBlocked == true
                 ? Color.FromRgb(225, 76, 90)
@@ -566,9 +581,20 @@ public sealed class Room3DPreview : Grid
 
         foreach (var ch in _layout.Channels)
         {
+            if (_guided && _shot == 1) break;
             if (!_room.SpeakerPositions.TryGetValue(ch.Id, out var pos)) continue;
             double yaw = _room.EffectiveFacingAngleDeg(ch.Id, pos, listener);
             bool isActive = string.Equals(_activeChannelId, ch.Id, StringComparison.OrdinalIgnoreCase);
+
+            if (_guided)
+            {
+                isActive |= SharedOutput(ch);
+                AddGuideRoute(ch, new Point3D(pos.X, ch.IsHeight ? H - 0.14 : ch.IsSubwoofer ?
+                    Math.Clamp((_room.SubwooferSizeInches * 3 + 10) / 200, 0.13, 0.34) : twH, pos.Y),
+                    micTip, isActive);
+                AddCabinet(pos, ch, yaw, isActive);
+                continue;
+            }
 
             if (ch.IsSubwoofer)
             {
@@ -603,7 +629,7 @@ public sealed class Room3DPreview : Grid
                 }
 
                 // 主箱直达听音人耳声线（按实际被遮挡声道精确标红，不再连坐未遮挡音箱！）
-                if (ch.Id is "FL" or "FR")
+                if (!_guided && ch.Id is "FL" or "FR")
                 {
                     bool chBlocked = sim.ObstacleAlerts.Any(a => a.DirectPathBlocked &&
                         (a.BlockedChannels == null || a.BlockedChannels.Contains(ch.Id, StringComparer.OrdinalIgnoreCase)));
@@ -714,6 +740,11 @@ public sealed class Room3DPreview : Grid
         }
 
         // 8. 建筑剖视背墙（使用 IsInsidePolygon 判定精确外法线，支持凹角 L 型房间；视角旋转时仅切换可见性零重建！）
+        if (_guided)
+        {
+            RenderProjectedLabels();
+            return;
+        }
         var wallFarMat = MakeMat(Color.FromArgb(46, 52, 86, 126));
         for (int i = 0; i < poly.Count; i++)
         {
@@ -838,13 +869,54 @@ public sealed class Room3DPreview : Grid
             double y = Vector3D.DotProduct(d, up) / z;
             double sx = (x / halfW * 0.5 + 0.5) * w;
             double sy = (0.5 - y / halfH * 0.5) * h;
-            if (sx < 10 || sx > w - 10 || sy < 40 || sy > h - 32) continue;
+            if (sx < 10 || sx > w - 10 || sy < (_guided ? 12 : 40) || sy > h - 32) continue;
+            if (_guided && _shot == 2 && _micPoints.Count > 1 && int.TryParse(text, out int pointNo))
+            {
+                bool current = pointNo == _micIndex + 1;
+                double size = current ? 29 : 23;
+                var marker = new Border
+                {
+                    Width = size, Height = size, CornerRadius = new CornerRadius(size/2),
+                    Background = new SolidColorBrush(current ? Mint : Color.FromRgb(9,25,44)),
+                    BorderBrush = new SolidColorBrush(col), BorderThickness = new Thickness(current ? 2 : 1),
+                    Child = new TextBlock
+                    {
+                        Text = text, FontSize = current ? 13 : 11, FontWeight = FontWeights.Bold,
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                        Foreground = new SolidColorBrush(current ? Color.FromRgb(6,28,34) : col)
+                    }
+                };
+                Canvas.SetLeft(marker, sx - size/2);
+                Canvas.SetTop(marker, sy - size/2);
+                _overlayCanvas.Children.Add(marker);
+                placed.Add(new Rect(sx - size/2, sy - size/2, size, size));
+                continue;
+            }
 
             double estW = text.Length * 9.5 + 16;
             double estH = 19;
             var rect = new Rect(sx - estW * 0.5, sy - estH * 0.5, estW, estH);
+            if (_guided)
+            {
+                if (_shot != 1)
+                {
+                    bool mic = text.Contains("测点");
+                    bool sub = text.Contains("低音");
+                    rect.X += (mic ? 1 : sub ? -1 : sx < w / 2 ? -1 : 1) * (0.5 * estW + (sub ? 68 : 38));
+                    rect.Y += mic ? (_shot == 2 ? 42 : -18) : sub ? (_shot == 2 ? -32 : 28) : -34;
+                    rect.Y = Math.Clamp(rect.Y, 4, h - 25);
+                }
+                rect.X = Math.Clamp(rect.X, 3, Math.Max(3, w - estW - 3));
+                while (rect.Y > 23 && placed.Any(pr => pr.IntersectsWith(rect))) rect.Y -= 22;
+            }
             if (placed.Any(pr => pr.IntersectsWith(rect))) continue;
             placed.Add(rect);
+            if (_guided && _shot != 1)
+                _overlayCanvas.Children.Add(new System.Windows.Shapes.Line
+                {
+                    X1 = sx, Y1 = sy, X2 = rect.X + rect.Width / 2, Y2 = rect.Y + 9,
+                    Stroke = new SolidColorBrush(col), Opacity = 0.68, StrokeThickness = 1.2
+                });
 
             var badge = new Border
             {

@@ -101,7 +101,7 @@ public sealed class DecayHeatmap : FrameworkElement
 
     private void RenderWaterfall3D(DrawingContext dc, double w, double h, double dpi, DecayGrid d)
     {
-        double dr = Math.Max(10, d.DynamicRangeDb);
+        double dr = Math.Max(1, d.DynamicRangeDb);
         double minF = d.FrequenciesHz[0], maxF = d.FrequenciesHz[^1];
         double logSpan = Math.Log(maxF / minF);
         int nf = d.LevelsDb.Count;
@@ -129,7 +129,7 @@ public sealed class DecayHeatmap : FrameworkElement
         }
 
         // 标题
-        var title = Text("Cumulative Spectral Decay", 12.5, new SolidColorBrush(Color.FromRgb(218, 228, 240)), dpi, true);
+        var title = Text("累积频谱衰减   /   CSD", 13, new SolidColorBrush(Color.FromRgb(218, 228, 240)), dpi, true);
         dc.DrawText(title, new Point((w - title.Width) * 0.5, 7));
 
         // 3D 框架线（后墙、右侧面与底板）
@@ -149,7 +149,7 @@ public sealed class DecayHeatmap : FrameworkElement
             ctx.LineTo(f00, true, false);
         }
         floorGeo.Freeze();
-        var floorFill = new SolidColorBrush(Color.FromRgb(18, 42, 92)); floorFill.Freeze();
+        var floorFill = new SolidColorBrush(Color.FromRgb(14, 33, 58)); floorFill.Freeze();
         dc.DrawGeometry(floorFill, null, floorGeo);
 
         // 后墙网格线
@@ -169,7 +169,7 @@ public sealed class DecayHeatmap : FrameworkElement
         }
 
         // 画家算法：从后 (t = 0) 向前 (t = Tmax) 逐层绘制遮挡曲线
-        var floorBrush = new SolidColorBrush(Color.FromRgb(22, 62, 148)); floorBrush.Freeze();
+
         var occBrush = new SolidColorBrush(Color.FromArgb(246, 5, 10, 20)); occBrush.Freeze();
 
         // 预计算每个频率的归一化横坐标 uFreq
@@ -180,7 +180,7 @@ public sealed class DecayHeatmap : FrameworkElement
         // 为了保持清晰的丝滑山脊线条与高性能，最多按 nt 绘制，若 nf 较稀也可直接用折线
         for (int k = 0; k < nt; k++)
         {
-            double wt = nt > 1 ? (double)k / (nt - 1) : 0;
+            double wt = (d.TimesMs[k]-tMin)/(tMax-tMin);
             var pts = new Point[nf];
             var vals = new double[nf];
             for (int j = 0; j < nf; j++)
@@ -204,18 +204,11 @@ public sealed class DecayHeatmap : FrameworkElement
             poly.Freeze();
             dc.DrawGeometry(occBrush, null, poly);
 
-            // 2) 分段按 ARTA 彩虹/热力色谱描边山脊线（接近底板时融入宝蓝，峰顶呈现红橙黄绿青）
-            // 稍微按前后深度提亮前排线条对比度
-            double depthDim = 0.72 + 0.28 * wt;
+            // 同电平共享画笔，拖动视角时不为每段折线重复创建对象。
             for (int j = 0; j < nf - 1; j++)
             {
-                double vMid = 0.5 * (vals[j] + vals[j + 1]);
-                Color c = vMid <= 0.015 ? Color.FromRgb(26, 78, 178) : ArtaColorMap(vMid);
-                if (vMid > 0.015)
-                    c = Color.FromRgb((byte)(c.R * depthDim), (byte)(c.G * depthDim), (byte)(c.B * depthDim));
-                var segPen = new Pen(new SolidColorBrush(c), vMid <= 0.015 ? 0.65 : 1.05);
-                segPen.Freeze();
-                dc.DrawLine(segPen, pts[j], pts[j + 1]);
+                double value = 0.5*(vals[j]+vals[j+1]);
+                dc.DrawLine(RidgePens[(int)Math.Round(value*255)],pts[j],pts[j+1]);
             }
         }
 
@@ -234,43 +227,39 @@ public sealed class DecayHeatmap : FrameworkElement
             StartPoint = new Point(0, 0),
             EndPoint = new Point(0, 1)
         };
-        grad.GradientStops.Add(new GradientStop(ArtaColorMap(1.0), 0.0));
-        grad.GradientStops.Add(new GradientStop(ArtaColorMap(0.75), 0.25));
-        grad.GradientStops.Add(new GradientStop(ArtaColorMap(0.50), 0.50));
-        grad.GradientStops.Add(new GradientStop(ArtaColorMap(0.25), 0.75));
-        grad.GradientStops.Add(new GradientStop(Color.FromRgb(24, 72, 165), 1.0));
+        foreach (var (v,c) in Stops) grad.GradientStops.Add(new(c,1-v));
         grad.Freeze();
         dc.DrawRectangle(grad, new Pen(new SolidColorBrush(Color.FromRgb(80, 102, 128)), 0.8), barRect);
 
         var dim = new SolidColorBrush(Color.FromRgb(186, 202, 222)); dim.Freeze();
-        var dbTitle = Text("dB", 10.5, dim, dpi, true);
+        var dbTitle = Text("dB", 12, dim, dpi, true);
         dc.DrawText(dbTitle, new Point(barRect.Left - 8, barRect.Top - dbTitle.Height - 2));
 
-        int dbTicks = 5;
+        int dbTicks = dr==40 ? 4 : 5;
         for (int i = 0; i <= dbTicks; i++)
         {
             double frac = (double)i / dbTicks;
             double dbVal = -frac * dr;
             double y = barRect.Top + frac * barRect.Height;
-            var lbl = Text(i == 0 ? "0" : $"{dbVal:0}", 9.5, dim, dpi, false);
+            var lbl = Text(i == 0 ? "0" : $"{dbVal:0}", 11, dim, dpi, false);
             dc.DrawText(lbl, new Point(barRect.Left - lbl.Width - 4, y - lbl.Height * 0.5));
         }
 
         // 底部对数频率轴刻度
-        foreach (double f in new[] { 30.0, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 16000, 20000 })
+        foreach (double f in Ticks(maxF))
         {
             if (f < minF * 0.99 || f > maxF * 1.01) continue;
             double u = Math.Clamp(Math.Log(f / minF) / logSpan, 0, 1);
             var tp = Proj(u, 0, 1);
             dc.DrawLine(framePen, tp, new Point(tp.X, tp.Y + 4));
-            var txt = Text(f >= 1000 ? $"{f / 1000:0.#}k" : $"{f:0}", 10, dim, dpi, false);
+            var txt = Text(f >= 1000 ? $"{f / 1000:0.#}k" : $"{f:0}", 11, dim, dpi, false);
             dc.DrawText(txt, new Point(tp.X - txt.Width * 0.5, tp.Y + 5));
         }
         var fAxis = Text("F (Hz)", 10.5, dim, dpi, true);
         dc.DrawText(fAxis, new Point((f00.X + f10.X - fAxis.Width) * 0.5, f00.Y + 20));
 
         // 右侧斜向时间轴刻度 (0 → Tmax ms)
-        int tTicks = 5;
+        int tTicks = Math.Abs(tMax-40)<.01 ? 4 : 5;
         for (int i = 0; i <= tTicks; i++)
         {
             double wt = (double)i / tTicks;
@@ -278,7 +267,7 @@ public sealed class DecayHeatmap : FrameworkElement
             var tp = Proj(1, 0, wt);
             dc.DrawLine(framePen, tp, new Point(tp.X + 4, tp.Y));
             string tStr = i == tTicks ? $"{tVal:0.##} ms" : (tVal == 0 ? "0" : $"{tVal:0.##}");
-            var lbl = Text(tStr, 9.8, dim, dpi, false);
+            var lbl = Text(tStr, 11, dim, dpi, false);
             dc.DrawText(lbl, new Point(tp.X + 6, tp.Y - lbl.Height * 0.5));
         }
 
@@ -292,68 +281,96 @@ public sealed class DecayHeatmap : FrameworkElement
         dc.DrawText(hint, new Point(w - hint.Width - 10, h - hint.Height - 6));
     }
 
+    private static double[] Ticks(double maxF) => maxF<=301
+        ? [60,80,100,125,150,200,250,300]
+        : [20,30,50,100,200,300,500,1000,2000,3000,5000,8000,10000,16000,20000];
+
+    private static (int Index,double Weight)[] Coordinates(double[] axis,int length)
+    {
+        var result=new (int,double)[length];
+        for (int i=0,k=0;i<length;i++)
+        {
+            double x=axis[0]+(axis[^1]-axis[0])*i/(length-1);
+            while(k<axis.Length-2 && axis[k+1]<x) k++;
+            result[i]=(k,(x-axis[k])/(axis[k+1]-axis[k]));
+        }
+        return result;
+    }
+
     private void RenderHeatmap2D(DrawingContext dc, double w, double h, double dpi, DecayGrid d)
     {
-        var plot = new Rect(52, 22, Math.Max(10, w - 70), Math.Max(10, h - 56));
-        int iw = Math.Max(1, (int)Math.Round(plot.Width)), ih = Math.Max(1, (int)Math.Round(plot.Height));
-        byte[] pixels = new byte[iw * ih * 4];
-        double minF = d.FrequenciesHz[0], maxF = d.FrequenciesHz[^1];
-        int nf = d.LevelsDb.Count, nt = d.LevelsDb[0].Count;
-        double dr = Math.Max(1, d.DynamicRangeDb);
-        for (int y = 0; y < ih; y++)
+        var plot = new Rect(68,36,Math.Max(10,w-152),Math.Max(10,h-76));
+        int iw=(int)Math.Round(plot.Width),ih=(int)Math.Round(plot.Height);
+        int[] pixels=new int[iw*ih];
+        var cols=Coordinates(d.FrequenciesHz.Select(x=>Math.Log(x)).ToArray(),iw);
+        var rows=Coordinates(d.TimesMs.ToArray(),ih);
+        double dr=Math.Max(1,d.DynamicRangeDb);
+        int pixel=0;
+        foreach(var (k,ty) in rows)
+        foreach(var (i,tx) in cols)
         {
-            double ty = (double)(ih - 1 - y) / Math.Max(1, ih - 1) * (nt - 1);
-            int ti = Math.Clamp((int)Math.Round(ty), 0, nt - 1);
-            for (int x = 0; x < iw; x++)
-            {
-                double f = minF * Math.Pow(maxF / minF, (double)x / Math.Max(1, iw - 1));
-                int fi = 0; double best = double.MaxValue;
-                for (int j = 0; j < nf; j++) { double dd = Math.Abs(Math.Log(d.FrequenciesHz[j] / f)); if (dd < best) { best = dd; fi = j; } }
-                double db = d.LevelsDb[fi][ti];
-                double t = Math.Clamp((db + dr) / dr, 0, 1);
-                Color c = ArtaColorMap(t);
-                int p = (y * iw + x) * 4; pixels[p] = c.B; pixels[p + 1] = c.G; pixels[p + 2] = c.R; pixels[p + 3] = 255;
-            }
+            var a=d.LevelsDb[i]; var b=d.LevelsDb[i+1];
+            double left=a[k]+ty*(a[k+1]-a[k]);
+            double right=b[k]+ty*(b[k+1]-b[k]);
+            double value=Math.Clamp(1+(left+tx*(right-left))/dr,0,1);
+            pixels[pixel++]=Palette[(int)Math.Round(255*value)];
         }
-        var bmp = BitmapSource.Create(iw, ih, 96, 96, PixelFormats.Bgra32, null, pixels, iw * 4);
-        dc.DrawImage(bmp, plot);
-        dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(55, 77, 105)), 1), plot);
-        var dim = new SolidColorBrush(Color.FromRgb(165, 186, 210)); dim.Freeze();
-        foreach (double f in new[] { 30.0, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 16000, 20000 })
+        var bmp=BitmapSource.Create(iw,ih,96,96,PixelFormats.Bgra32,null,pixels,iw*4);
+        dc.DrawImage(bmp,plot);
+        var dim=new SolidColorBrush(Color.FromRgb(194,213,232));
+        var guide=new Pen(new SolidColorBrush(Color.FromArgb(58,230,246,255)),1);
+        double minF=d.FrequenciesHz[0],maxF=d.FrequenciesHz[^1];
+        foreach(double f in Ticks(maxF))
         {
-            if (f < minF || f > maxF) continue;
-            double x = plot.Left + Math.Log(f / minF) / Math.Log(maxF / minF) * plot.Width;
-            var txt = Text(f >= 1000 ? $"{f / 1000:0.#}k" : $"{f:0}", 10, dim, dpi, false);
-            dc.DrawText(txt, new Point(x - txt.Width / 2, plot.Bottom + 6));
+            if(f<minF-.01 || f>maxF+.01) continue;
+            double x=plot.Left+Math.Log(f/minF)/Math.Log(maxF/minF)*plot.Width;
+            dc.DrawLine(guide,new(x,plot.Top),new(x,plot.Bottom+4));
+            var label=Text(f>=1000 ? $"{f/1000:0.#}k" : $"{f:0}",12,dim,dpi,false);
+            dc.DrawText(label,new(x-label.Width/2,plot.Bottom+8));
         }
-        double tmin = d.TimesMs.Min(), tmax = d.TimesMs.Max();
-        for (int i = 0; i <= 4; i++)
+        dc.DrawText(Text("Hz",12,dim,dpi,true),new(plot.Right+30,plot.Bottom+8));
+        double start=d.TimesMs[0],end=d.TimesMs[^1];
+        var scale=new LinearGradientBrush{StartPoint=new(0,1),EndPoint=new(0,0)};
+        foreach(var (v,c) in Stops) scale.GradientStops.Add(new(c,v));
+        dc.DrawRectangle(scale,null,new Rect(plot.Right+22,plot.Top,13,plot.Height));
+        for(int i=0;i<=4;i++)
         {
-            double t = tmin + (tmax - tmin) * i / 4;
-            double y = plot.Bottom - (t - tmin) / Math.Max(1e-9, tmax - tmin) * plot.Height;
-            var txt = Text($"{t:0.#}ms", 10, dim, dpi, false);
-            dc.DrawText(txt, new Point(4, y - 7));
+            double y=plot.Top+plot.Height*i/4;
+            double time=start+(end-start)*i/4;
+            var timeLabel=Text($"{time:0.##}",12,dim,dpi,false);
+            dc.DrawText(timeLabel,new(plot.Left-12-timeLabel.Width,y-8));
+            dc.DrawLine(guide,new(plot.Left-5,y),new(plot.Right,y));
+            var level=Text(i==0 ? "0" : $"{-dr*i/4:0}",12,dim,dpi,false);
+            dc.DrawText(level,new(plot.Right+42,y-8));
         }
-        var cap = Text($"0 dB → -{dr:0} dB · 颜色越暖能量越高 · 时间 0 = 脉冲峰", 10, dim, dpi, false);
-        dc.DrawText(cap, new Point(plot.Left, 4));
+        dc.DrawText(Text("ms",12,dim,dpi,true),new(plot.Left-31,6));
+        dc.DrawText(Text("dB",12,dim,dpi,true),new(plot.Right+24,6));
+        dc.DrawText(Text(SubtitleText+"    ·    时间从上往下，颜色越暖代表残留越强",12,dim,dpi,false),new(plot.Left+8,6));
     }
 
     private FormattedText Text(string s, double size, Brush b, double dpi, bool bold) =>
         new(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold ? _bold : _typeface, size, b, dpi);
 
-    /// <summary>经典 ARTA 瀑布图色阶：深蓝（底板）→ 青绿 → 亮黄 → 橙红（峰顶）。</summary>
+    /// <summary>与报告共用深蓝、青绿、浅金的衰减图色阶。</summary>
+    private static readonly (double p, Color c)[] Stops =
+    {
+        (0,Color.FromRgb(17,30,53)),(.2,Color.FromRgb(26,68,123)),
+        (.4,Color.FromRgb(20,109,154)),(.6,Color.FromRgb(20,159,173)),
+        (.8,Color.FromRgb(99,233,207)),(1,Color.FromRgb(255,223,148))
+    };
+
+    private static readonly Color[] Colors=Enumerable.Range(0,256).Select(i=>ArtaColorMap(i/255d)).ToArray();
+    private static readonly int[] Palette=Colors.Select(c=>(255<<24)|(c.R<<16)|(c.G<<8)|c.B).ToArray();
+    private static readonly Pen[] RidgePens=Colors.Select((c,i)=>
+    {
+        var pen=new Pen(new SolidColorBrush(c),i<4 ? .7 : 1.35);
+        pen.Freeze();
+        return pen;
+    }).ToArray();
+
     private static Color ArtaColorMap(double t)
     {
-        t = Math.Clamp(t, 0, 1);
-        (double p, Color c)[] stops =
-        {
-            (0.00, Color.FromRgb(26, 78, 178)),
-            (0.24, Color.FromRgb(32, 168, 224)),
-            (0.48, Color.FromRgb(64, 214, 148)),
-            (0.72, Color.FromRgb(236, 224, 68)),
-            (0.88, Color.FromRgb(246, 134, 52)),
-            (1.00, Color.FromRgb(232, 62, 58))
-        };
+        var stops=Stops;
         for (int i = 1; i < stops.Length; i++)
         {
             if (t <= stops[i].p)

@@ -4,6 +4,7 @@
     <Project Path="src/EarLab.Dsp/EarLab.Dsp.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/EarLab.App.Tests/EarLab.App.Tests.csproj" />
     <Project Path="tests/EarLab.Dsp.Tests/EarLab.Dsp.Tests.csproj" />
   </Folder>
 </Solution>

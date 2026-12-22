@@ -298,10 +298,10 @@ public partial class BridgeView : UserControl
             var btn = spkButtons[i];
             string letter = EarLabSession.SlotLetter(i);
             SpeakerAbcdSlot? s = i < spkSlots.Count ? spkSlots[i] : null;
-            bool hasData = s != null && s.HasData && (s.ChannelEqs.Count > 0 || s.ToneSliderGains.Count > 0);
+            bool hasData = s != null;
             bool active = isSpeakerActive && _session.ActiveSpeakerBridgeSlot == i;
             btn.IsEnabled = hasData;
-            btn.Content = hasData ? $"{letter} · {ShortText(s!.Name, 8)}" : $"{letter}（空）";
+            btn.Content = hasData ? $"{letter} · {ShortText(SpeakerView.SpeakerLabel(s!, i), 8)}" : $"{letter}（空）";
             btn.BorderBrush = active ? (Brush)FindResource("GoldBrush") : new SolidColorBrush(Color.FromRgb(42, 61, 88));
             btn.Background = active ? new SolidColorBrush(Color.FromRgb(58, 46, 20)) : new SolidColorBrush(Color.FromRgb(20, 37, 59));
             btn.ToolTip = hasData ? $"音响工作台预设 {letter}：{s!.Name}" : $"音响工作台预设 {letter} 尚无数据";
@@ -314,7 +314,7 @@ public partial class BridgeView : UserControl
         if (_session.ActiveSpeakerBridgeSlot is >= 0 and <= 3 && _session.ActiveSpeakerBridgeSlot < _session.Speaker.AbcdSlots.Count)
         {
             var spkSlot = _session.Speaker.AbcdSlots[_session.ActiveSpeakerBridgeSlot];
-            slotLabel = $"音响工作台 {EarLabSession.SlotLetter(_session.ActiveSpeakerBridgeSlot)} · {spkSlot.Name}";
+            slotLabel = $"音响工作台 {EarLabSession.SlotLetter(_session.ActiveSpeakerBridgeSlot)} · {SpeakerView.SpeakerLabel(spkSlot, _session.ActiveSpeakerBridgeSlot)}";
         }
         else if (_session.ActiveAbcdSlot is >= 0 and <= 3)
         {
@@ -325,9 +325,9 @@ public partial class BridgeView : UserControl
             slotLabel = "当前实时方案";
         }
         ActivePresetNameText.Text = $"当前：{slotLabel}";
-        int cnt = _session.CurrentBands.Count(b => b.Enabled);
+        int cnt = _session.PlaybackBands.Count(b => b.Enabled);
         ActivePresetDetailText.Text = cnt > 0
-            ? $"{cnt} 段 PEQ · 前置 {_session.CurrentPreampDb:0.0} dB · {(_session.StereoMatchEnabled ? "含双耳/左右独立修正 · " : "")}{_session.CurrentEqSource}"
+            ? $"{cnt} 段 PEQ · 前置 {_session.PlaybackPreamp:0.0} dB · {(_session.StereoMatchEnabled ? "含双耳/左右独立修正 · " : "")}{_session.CurrentEqSource}"
             : "当前尚未加载 EQ（直通模式）。请在「耳机工作台」或「音响工作台」完成测量/调音后即可在此热切。";
         DspEngineSummary.Text = cnt > 0 ? $"EQ 激活 · {cnt} 段" : "EQ 待命 · 0 段";
         ClipBadge.Text = _session.Settings.BridgeLimiterEnabled ? "防爆限幅已开" : "限幅未开启";
@@ -618,6 +618,7 @@ public partial class BridgeView : UserControl
         var enabledCount = slot.Bands.Count(b => b.Enabled);
         string displayName = string.IsNullOrWhiteSpace(slot.Name) ? "未命名预设" : slot.Name.Trim();
         string source = $"RLP · {slot.Id.PadLeft(2, '0')} {displayName}";
+        _session.SelectHeadphonePlayback();
         _session.SetEq(slot.Bands.Select(b => b.Clone()).ToList(), slot.PreampDb, source, autoPreamp: false, autoSave: true, pushUndo: true);
         _activeRlpSlotId = slot.Id;
         RefreshRlpPresetGrid();

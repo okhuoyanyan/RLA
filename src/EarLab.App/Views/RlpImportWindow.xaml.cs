@@ -50,8 +50,8 @@ public partial class RlpImportWindow : Window
             SlotList.ItemsSource = choices;
             SlotList.SelectedItem = choices.FirstOrDefault(c => c.Slot.Empty) ?? choices.FirstOrDefault();
             SlotList.IsEnabled = true;
-            int n = _session.CurrentBands.Count(b => b.Enabled);
-            SummaryText.Text = $"将导入：{n} 段已启用 EQ · 前置 {_session.CurrentPreampDb:0.0} dB · 当前方案：{_session.CurrentEqSource}";
+            int n = _session.PlaybackBands.Count(b => b.Enabled);
+            SummaryText.Text = $"将导入：{n} 段已启用 EQ · 前置 {_session.PlaybackPreamp:0.0} dB · 当前方案：{_session.CurrentEqSource}";
             var (_, err) = RlpBridgeService.BuildSaveForm(_session, st, "1", NameBox.Text);
             MessageText.Text = err ?? (storeOnly
                 ? "确认槽位与名称后点「保存到 RLP EQ」。仅写入该 EQ 槽位，不会修改你当前的 A–D 配置组。"

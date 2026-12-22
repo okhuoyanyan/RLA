@@ -15,6 +15,7 @@ public sealed class AppSettings
     public string ModeOverride { get; set; } = "auto";
     public double OutputAmplitude { get; set; } = 0.18;
     public string? CalibrationPath { get; set; }
+    public Dictionary<string, StereoCalibrationFiles> StereoCalibrations { get; set; } = new();
     public int FitBands { get; set; } = 20;
     /// <summary>ARTA/REW 标准：第二列是麦克风/人工耳的实际响应，用测量值减它。界面不再提供方向开关。</summary>
     public bool CalibrationInvert { get; set; } = true;
@@ -42,6 +43,7 @@ public sealed class AppSettings
     public bool MinimizeToTray { get; set; }
     public bool AutoRouteOnDacPlugIn { get; set; }
     public bool LoudnessMatchAbcd { get; set; } = true;
+    public bool AutoOpenReport { get; set; } = true;
 }
 
 public sealed class SavedEqVersion
@@ -55,6 +57,8 @@ public sealed class SavedEqVersion
 
 public sealed class ProjectFile
 {
+    public List<ProjectFile> PreviousGroups { get; set; } = new();
+    public bool SingleSideComplete { get; set; }
     public int SchemaVersion { get; set; } = 2;
     public string ProjectName { get; set; } = "未命名项目";
     public string HeadphoneName { get; set; } = "我的耳机";
@@ -78,7 +82,7 @@ public sealed class ProjectFile
     public List<MeasurementResult> RightHistory { get; set; } = new();
 }
 
-public sealed class EarLabSession : IDisposable
+public sealed partial class EarLabSession : IDisposable
 {
     public AudioService Audio { get; } = new();
     public EqPlaybackService Player { get; } = new();
@@ -106,12 +110,16 @@ public sealed class EarLabSession : IDisposable
     public event Action? AbcdChanged;
     public event Action? UndoRedoChanged;
     public event Action<string>? WatcherNotice;
-    private readonly AudioDeviceWatcher _deviceWatcher;
+    private readonly AudioDeviceWatcher? _deviceWatcher;
     private CancellationTokenSource? _watcherDebounce;
-    private bool _weSwitchedWindowsDefault;
+    // 接管凭据只属于当前进程，不能用上次保存的设备 ID 推断本次拥有恢复权限。
+    private sealed record DefaultRoute(string Endpoint, string PhysicalOutput, bool SwitchedHere, bool RanWithTakeover);
+    private DefaultRoute? _defaultRoute;
+    private readonly object _routeGate = new();
+    private int _routeGeneration;
     private bool _suppressAutoSync;
-    private readonly List<EditSnapshot> _undoStack = new();
-    private readonly List<EditSnapshot> _redoStack = new();
+    private List<EditSnapshot> _undoStack => _undo[ActiveAbcdSlot];
+    private List<EditSnapshot> _redoStack => _redo[ActiveAbcdSlot];
     private const int MaxUndoSteps = 30;
     public bool CanUndo => _undoStack.Count > 0;
     public bool CanRedo => _redoStack.Count > 0;
@@ -125,7 +133,10 @@ public sealed class EarLabSession : IDisposable
         double ChannelBalanceDb,
         double PreampDb,
         string EqSource,
-        Dictionary<string, double> ToneSliderGains);
+        Dictionary<string, double> ToneSliderGains,
+        List<EqBand> ManualBands,
+        AutoTuneVerification? Verification,
+        string Name);
     /// <summary>最近一次自动测量成功时的安全测试幅度，供加 EQ 校验复测估计电平；不写入工程。</summary>
     public double SuggestedMeasureAmplitude { get; set; } = 0.12;
     public MeasurementResult? Left { get; private set; }
@@ -148,7 +159,7 @@ public sealed class EarLabSession : IDisposable
     public string InputDeviceId => Settings.InputDeviceId;
     public string ModeOverride => Settings.ModeOverride;
     public double OutputAmplitude => Settings.OutputAmplitude;
-    public TargetCurve? ActiveTarget => Targets.FirstOrDefault(t => t.Id == TargetId) ?? Targets.FirstOrDefault();
+    public TargetCurve? ActiveTarget => Targets.FirstOrDefault(t => t.Id == TargetId);
     public string CalibrationStatus => Calibration == null ? "未校准" : $"已校准 · {Calibration.Name} · {Calibration.RangeLabel}";
     public bool HasMeasurement => Left != null || Right != null;
     public string MeasurementSystemKey => $"{OutputDeviceId}\u001f{InputDeviceId}";
@@ -183,18 +194,19 @@ public sealed class EarLabSession : IDisposable
         PropertyNameCaseInsensitive = true
     };
 
-    public EarLabSession()
+    public EarLabSession() : this(null) { }
+
+    // 离线验收使用独立的工程目录，不枚举或监听声卡，也不恢复 Windows 默认输出。
+    internal EarLabSession(string? isolatedRoot)
     {
         DataRoot = FindDataRoot();
-        // RLA 正式版：本地数据目录为 %LOCALAPPDATA%\RLA（干净首发，不自动迁入旧测试预设）
-        string localBase = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        LocalRoot = Path.Combine(localBase, "RLA");
+        LocalRoot = isolatedRoot ?? AppStorage.Root;
         Directory.CreateDirectory(LocalRoot);
         Directory.CreateDirectory(Path.Combine(LocalRoot, "captures"));
         LoadSettings();
         // 旧版曾把方向设为 +；ARTA/REW 校准文件按官方规范是从测量值中扣除，固定为标准方向。
         Settings.CalibrationInvert = true;
-        RefreshDevicesInternal();
+        if (isolatedRoot is null) RefreshDevicesInternal();
         LoadTargets();
         LoadCalibration(Settings.CalibrationPath);
         LoadLastProject();
@@ -210,7 +222,8 @@ public sealed class EarLabSession : IDisposable
         Bridge.PreferExclusive = Settings.BridgePreferExclusive;
         Bridge.LatencyMs = Settings.BridgeLatencyMs;
         Bridge.UpdateDspControls(Settings.BridgeMasterGainDb, Settings.BridgeBalanceDb + ChannelBalanceDb, Settings.BridgeLimiterEnabled);
-        EqChanged += OnBridgeEqChanged;
+
+        if (isolatedRoot is not null) return;
         _deviceWatcher = new AudioDeviceWatcher();
         _deviceWatcher.DeviceAdded += _ => ScheduleDeviceRefresh();
         _deviceWatcher.DeviceRemoved += id => ScheduleDeviceRefresh(id);
@@ -343,7 +356,7 @@ public sealed class EarLabSession : IDisposable
             }
         }
         catch { /* 附加目标清单异常不应阻塞内置 4 条核心目标 */ }
-        if (Targets.Count > 0 && string.IsNullOrEmpty(TargetId)) TargetId = Targets[0].Id;
+
     }
     public void LoadCalibration(string? path = null, bool? invert = null)
     {
@@ -381,10 +394,11 @@ public sealed class EarLabSession : IDisposable
     {
         foreach (var m in new[] { Left, Right })
         {
-            if (m == null) continue;
+            if (m == null || m.IsStereoCapture) continue;
             m.RawCalibrated = CalibrationCurve.Apply(m.RawUncalibrated, Calibration);
             m.SmoothCalibrated = FrequencyCurve.SmoothFractionalOctave(m.RawCalibrated, 24);
             m.CalibrationName = Calibration?.Name ?? "未校准";
+            m.CalibrationSha256 = Calibration?.Sha256 ?? "";
             m.Warnings.RemoveAll(w => w.StartsWith("质量：未加载人工耳校准", StringComparison.Ordinal));
             if (Calibration == null) m.Warnings.Add("质量：未加载人工耳校准，仅可作探索曲线。");
         }
@@ -393,7 +407,7 @@ public sealed class EarLabSession : IDisposable
 
     public void SetMeasurement(MeasurementResult result)
     {
-        if (string.Equals(result.CalibrationName, Calibration?.Name ?? "未校准") == false || Calibration != null) RecomputeFor(result);
+        if (!result.IsStereoCapture && (!string.Equals(result.CalibrationName, Calibration?.Name ?? "未校准") || Calibration != null)) RecomputeFor(result);
         if (result.Side == ChannelSide.Left) { Left = result; LeftHistory.Add(result); if (LeftHistory.Count > 8) LeftHistory.RemoveRange(0, LeftHistory.Count - 8); }
         else { Right = result; RightHistory.Add(result); if (RightHistory.Count > 8) RightHistory.RemoveRange(0, RightHistory.Count - 8); }
         MeasurementsChanged?.Invoke(); AutoSave();
@@ -404,6 +418,7 @@ public sealed class EarLabSession : IDisposable
         m.RawCalibrated = CalibrationCurve.Apply(m.RawUncalibrated, Calibration);
         m.SmoothCalibrated = FrequencyCurve.SmoothFractionalOctave(m.RawCalibrated, 24);
         m.CalibrationName = Calibration?.Name ?? "未校准";
+        m.CalibrationSha256 = Calibration?.Sha256 ?? "";
     }
 
     public List<CurvePoint>? GetAveragedCurve()
@@ -424,33 +439,43 @@ public sealed class EarLabSession : IDisposable
 
     public void SetActiveTarget(string? id)
     {
-        if (string.IsNullOrEmpty(id) || Targets.All(t => t.Id != id)) return;
+        id ??= "";
+        if (id.Length > 0 && Targets.All(t => t.Id != id)) return;
         if (TargetId == id) return;
         PushUndoSnapshot();
         TargetId = id; Verification = null;
+        if (id.Length == 0) { ApplyManualTone(); return; }
         AutoSyncActiveSlot();
-        AutoSave();
+        ScheduleSave();
     }
 
     public void SetToneSliderGains(IReadOnlyDictionary<string, double>? gains, bool pushUndo = false, bool autoSave = true)
     {
         if (pushUndo) PushUndoSnapshot();
         ToneSliderGains = ToneSliderLibrary.NormalizeValues(gains);
+        if (autoSave && TargetId.Length == 0) { ApplyManualTone(); return; }
         if (autoSave)
         {
             AutoSyncActiveSlot();
-            AutoSave();
+            ScheduleSave();
         }
     }
 
-    public void SetEq(IReadOnlyList<EqBand> bands, double preampDb, string source, bool autoPreamp = false, bool autoSave = true, bool pushUndo = true)
+    public void SetEq(IReadOnlyList<EqBand> bands, double preampDb, string source, bool autoPreamp = false, bool autoSave = true, bool pushUndo = true, bool manualEdit = false)
     {
         if (pushUndo) PushUndoSnapshot();
+        if (manualEdit)
+        {
+            // 编辑器中已有的拟合段与滑杆段不应成为新的手调段。
+            var generated = CurrentBands.Where(b => !ManualBands.Any(m => SameBand(b, m))).ToList();
+            AbcdSlots[ActiveAbcdSlot].ManualBands = bands.Where(b => !generated.Any(g => SameBand(b, g))).Select(b => b.Clone()).ToList();
+        }
+        ChannelBalanceDb = 0;
         CurrentBands = bands.Take(20).Select(b => b.Clone()).ToList();
         LeftBands = new List<EqBand>();
         RightBands = new List<EqBand>();
         StereoMatchEnabled = false;
-        CurrentPreampDb = autoPreamp ? EqMath.ComputeSafePreampDb(CurrentBands.Where(b => b.Enabled).ToList(), 48000) : preampDb;
+        CurrentPreampDb = autoPreamp && CurrentBands.Count > 0 ? EqMath.ComputeSafePreampDb(CurrentBands.Where(b => b.Enabled).ToList(), 48000) : preampDb;
         CurrentEqSource = source;
         Verification = null;
         SyncAudioEnginesEq();
@@ -458,7 +483,7 @@ public sealed class EarLabSession : IDisposable
         if (autoSave)
         {
             AutoSyncActiveSlot();
-            AutoSave();
+            ScheduleSave();
         }
     }
 
@@ -470,9 +495,9 @@ public sealed class EarLabSession : IDisposable
         double preampDb,
         double recommendedBalanceDb,
         string source,
-        bool autoSave = true)
+        bool autoSave = true, bool pushUndo = true)
     {
-        PushUndoSnapshot();
+        if (pushUndo) PushUndoSnapshot();
         CurrentBands = sharedBands.Take(20).Select(b => b.Clone()).ToList();
         LeftBands = leftBands.Take(20).Select(b => b.Clone()).ToList();
         RightBands = rightBands.Take(20).Select(b => b.Clone()).ToList();
@@ -486,7 +511,7 @@ public sealed class EarLabSession : IDisposable
         if (autoSave)
         {
             AutoSyncActiveSlot();
-            AutoSave();
+            ScheduleSave();
         }
     }
 
@@ -513,7 +538,7 @@ public sealed class EarLabSession : IDisposable
 
     public double ComputeActiveLoudnessMatchTrimDb()
     {
-        if (!Settings.LoudnessMatchAbcd) return 0;
+        if (!Settings.LoudnessMatchAbcd || ActiveSpeakerBridgeSlot >= 0) return 0;
         var saved = AbcdSlots.Where(s => s.IsSaved).ToList();
         if (saved.Count < 2) return 0;
         var grid = FrequencyCurve.CreateLogGrid(120, 100, 8000);
@@ -533,10 +558,11 @@ public sealed class EarLabSession : IDisposable
 
     public void SyncAudioEnginesEq()
     {
+        if (ActiveSpeakerBridgeSlot >= 0) { SyncSpeakerAudio(); return; }
         var lb = StereoMatchEnabled && LeftBands.Count > 0 ? LeftBands : null;
         var rb = StereoMatchEnabled && RightBands.Count > 0 ? RightBands : null;
         double totalBal = Math.Clamp(Settings.BridgeBalanceDb + ChannelBalanceDb, -6, 6);
-        double matchDb = ComputeActiveLoudnessMatchTrimDb();
+        double matchDb = PlaybackTrimDb = ComputeActiveLoudnessMatchTrimDb();
         Player.UpdateEq(CurrentBands, CurrentPreampDb, SavedVersion?.Bands, SavedVersion?.PreampDb ?? 0, lb, rb, totalBal, matchDb);
         Bridge.UpdateEq(CurrentBands, CurrentPreampDb, lb, rb);
         Bridge.UpdateDspControls(Settings.BridgeMasterGainDb, totalBal, Settings.BridgeLimiterEnabled, matchDb);
@@ -586,14 +612,15 @@ public sealed class EarLabSession : IDisposable
         ChannelBalanceDb,
         CurrentPreampDb,
         CurrentEqSource,
-        new Dictionary<string, double>(ToneSliderGains, StringComparer.OrdinalIgnoreCase));
+        new Dictionary<string, double>(ToneSliderGains, StringComparer.OrdinalIgnoreCase),
+        ManualBands.Select(b => b.Clone()).ToList(), Verification, AbcdSlots[ActiveAbcdSlot].Name);
 
     private void RestoreEditSnapshot(EditSnapshot s)
     {
         _suppressAutoSync = true;
         try
         {
-            if (Targets.Any(t => t.Id == s.TargetId)) TargetId = s.TargetId;
+            TargetId = s.TargetId;
             CurrentBands = s.Bands.Select(b => b.Clone()).ToList();
             LeftBands = s.LeftBands.Select(b => b.Clone()).ToList();
             RightBands = s.RightBands.Select(b => b.Clone()).ToList();
@@ -602,7 +629,9 @@ public sealed class EarLabSession : IDisposable
             CurrentPreampDb = s.PreampDb;
             CurrentEqSource = s.EqSource;
             ToneSliderGains = new Dictionary<string, double>(s.ToneSliderGains, StringComparer.OrdinalIgnoreCase);
-            Verification = null;
+            Verification = s.Verification;
+            AbcdSlots[ActiveAbcdSlot].ManualBands = s.ManualBands;
+            AbcdSlots[ActiveAbcdSlot].Name = s.Name;
             SyncAudioEnginesEq();
         }
         finally { _suppressAutoSync = false; }
@@ -633,8 +662,7 @@ public sealed class EarLabSession : IDisposable
             Bands = CurrentBands.Select(b => b.Clone()).ToList(), PreampDb = CurrentPreampDb, Source = CurrentEqSource, CreatedAt = DateTimeOffset.Now
         };
         SavedVersion = ver; savedCounter = Math.Max(savedCounter, 1);
-        Player.UpdateEq(CurrentBands, CurrentPreampDb, SavedVersion.Bands, SavedVersion.PreampDb);
-        SavedVersionChanged?.Invoke(); EqChanged?.Invoke(); AutoSave();
+        SyncAudioEnginesEq(); SavedVersionChanged?.Invoke(); EqChanged?.Invoke(); AutoSave();
         return ver;
     }
     private static int savedCounter = 0;
@@ -676,7 +704,7 @@ public sealed class EarLabSession : IDisposable
 
     public ProjectFile BuildProject() => new()
     {
-        SchemaVersion = 2,
+        SchemaVersion = 3, PreviousGroups = PreviousGroups.ToList(), SingleSideComplete = SingleSideComplete,
         ProjectName = ProjectName, HeadphoneName = HeadphoneName, TargetId = TargetId,
         CurrentBands = CurrentBands.Select(b => b.Clone()).ToList(),
         LeftBands = LeftBands.Select(b => b.Clone()).ToList(),
@@ -687,17 +715,13 @@ public sealed class EarLabSession : IDisposable
         ToneSliderGains = new Dictionary<string, double>(ToneSliderGains, StringComparer.OrdinalIgnoreCase),
         SavedVersion = SavedVersion, Left = Left, Right = Right, CalibrationInvert = true, Verification = Verification,
         AbcdSlots = AbcdSlots, ActiveAbcdSlot = ActiveAbcdSlot,
-        LeftHistory = LeftHistory, RightHistory = RightHistory
+        LeftHistory = LeftHistory.Where(m => m != Left).ToList(), RightHistory = RightHistory.Where(m => m != Right).ToList()
     };
 
     public void AutoSave()
     {
-        try
-        {
-            string path = Path.Combine(LocalRoot, "last_project.json");
-            File.WriteAllText(path, JsonSerializer.Serialize(BuildProject(), JsonOpts));
-        }
-        catch { }
+        _deferred[0]?.Stop();
+        Persist(_headphoneFile, "last_project.json", BuildProject());
     }
 
     private void LoadLastProject()
@@ -708,12 +732,8 @@ public sealed class EarLabSession : IDisposable
 
     public void SaveSpeakerSession()
     {
-        try
-        {
-            string path = Path.Combine(LocalRoot, "speaker_last_project.json");
-            File.WriteAllText(path, JsonSerializer.Serialize(Speaker, JsonOpts));
-        }
-        catch { }
+        _deferred[1]?.Stop();
+        Persist(_speakerFile, "speaker_last_project.json", Speaker);
     }
 
     private void LoadSpeakerSession()
@@ -732,15 +752,21 @@ public sealed class EarLabSession : IDisposable
 
     public void SaveProjectTo(string path)
     {
-        File.WriteAllText(path, JsonSerializer.Serialize(BuildProject(), JsonOpts));
+        FlushEdits();
+        var project = BuildProject();
+        _headphoneFile = WriteProject(path, project);
+        Persist(_headphoneFile, "last_project.json", project, localOnly: true);
         StatusMessage = "项目已保存：" + path;
     }
 
     public void LoadProjectFrom(string path)
     {
+        FlushEdits();
         var pf = JsonSerializer.Deserialize<ProjectFile>(File.ReadAllText(path), JsonOpts);
         if (pf == null) throw new InvalidDataException("项目文件为空或格式错误。");
+        _headphoneFile = pf.SchemaVersion >= 3 ? new(path) : new();
         ApplyProject(pf);
+        Persist(_headphoneFile, "last_project.json", BuildProject(), localOnly: true);
         StatusMessage = "项目已载入：" + Path.GetFileName(path);
     }
 
@@ -748,7 +774,11 @@ public sealed class EarLabSession : IDisposable
     {
         if (pf == null) return;
         ProjectName = pf.ProjectName ?? "未命名项目"; HeadphoneName = pf.HeadphoneName ?? "我的耳机";
-        TargetId = Targets.Any(t => t.Id == pf.TargetId) ? pf.TargetId : TargetId;
+        TargetId = pf.TargetId ?? "";
+        PreviousGroups = pf.PreviousGroups.ToList();
+        SingleSideComplete = pf.SingleSideComplete;
+        ResetUndo();
+        ActiveSpeakerBridgeSlot = -1;
         // v1 工程的 EQ 基于旧版“+ 叠加”拟合；现在改用 ARTA/REW 标准扣除，旧 EQ/基准不再沿用，测量曲线会按标准重算。
         bool legacy = pf.SchemaVersion < 2;
         CurrentBands = legacy ? new() : (pf.CurrentBands?.Take(20).Select(b => b.Clone()).ToList() ?? new());
@@ -761,18 +791,40 @@ public sealed class EarLabSession : IDisposable
         SavedVersion = legacy ? null : pf.SavedVersion;
         Verification = legacy ? null : pf.Verification;
         AbcdSlots = legacy || pf.AbcdSlots == null ? new List<AbcdSlot>() : pf.AbcdSlots.Take(4).ToList();
-        LeftHistory = pf.LeftHistory ?? new List<MeasurementResult>(); RightHistory = pf.RightHistory ?? new List<MeasurementResult>();
+        LeftHistory = pf.LeftHistory?.ToList() ?? new(); RightHistory = pf.RightHistory?.ToList() ?? new();
         ActiveAbcdSlot = legacy ? 0 : Math.Clamp(pf.ActiveAbcdSlot < 0 ? 0 : pf.ActiveAbcdSlot, 0, 3);
         EnsureAbcdSlots();
         Left = pf.Left; Right = pf.Right;
+        if (Left != null && LeftHistory.All(m => m.Timestamp != Left.Timestamp)) LeftHistory.Add(Left);
+        if (Right != null && RightHistory.All(m => m.Timestamp != Right.Timestamp)) RightHistory.Add(Right);
         if (Left != null) Left.Side = ChannelSide.Left; if (Right != null) Right.Side = ChannelSide.Right;
         Settings.CalibrationInvert = true;
-        if (Calibration == null || !Calibration.Invert) LoadCalibration(Settings.CalibrationPath, true); else RecomputeMeasuredCalibration();
+        foreach (var slot in AbcdSlots)
+        {
+            // 老工程可能在某一字母中保存了另一轮实测，单独收进历史，切换只取声音。
+            if (pf.SchemaVersion < 3 && slot.IsSaved && (slot.Left != null || slot.Right != null) &&
+                (slot.Left?.Timestamp != Left?.Timestamp || slot.Right?.Timestamp != Right?.Timestamp ||
+                 slot.Left?.CalibrationName != Left?.CalibrationName || slot.Right?.CalibrationName != Right?.CalibrationName))
+            {
+                var copy = JsonSerializer.Deserialize<AbcdSlot>(JsonSerializer.Serialize(slot, JsonOpts), JsonOpts)!;
+                PreviousGroups.Add(new ProjectFile
+                {
+                    SchemaVersion = 3, ProjectName = ProjectName, HeadphoneName = HeadphoneName,
+                    Left = slot.Left, Right = slot.Right, ActiveAbcdSlot = 0, AbcdSlots = new() { copy },
+                    TargetId = slot.TargetId, CurrentBands = slot.Bands, LeftBands = slot.LeftBands,
+                    RightBands = slot.RightBands, CurrentPreampDb = slot.PreampDb, ChannelBalanceDb = slot.ChannelBalanceDb,
+                    StereoMatchEnabled = slot.StereoMatchEnabled, CurrentEqSource = slot.Source,
+                    Verification = slot.Verification, ToneSliderGains = slot.ToneSliderGains
+                });
+            }
+            slot.Left = Left;
+            slot.Right = Right;
+        }
+        if (pf.SchemaVersion < 3) WriteSlotCore(ActiveAbcdSlot, preserveCustomName: true);
         SyncAudioEnginesEq();
         MeasurementsChanged?.Invoke(); SavedVersionChanged?.Invoke(); EqChanged?.Invoke();
     }
 
-    /// <summary>清空一次向导流程的左右耳、EQ 与基准，准备重新开始（保留项目名/耳机名）。</summary>
     /// <summary>把一次未成功启动前保存的工程快照恢复回来（含测量、当前 EQ、对比版本与目标），并持久化。</summary>
     public void RestoreProjectSnapshot(ProjectFile snapshot)
     {
@@ -782,22 +834,28 @@ public sealed class EarLabSession : IDisposable
 
     public void ResetGuidedRun()
     {
-        Left = null; Right = null; LeftHistory.Clear(); RightHistory.Clear(); SavedVersion = null; Verification = null;
-        CurrentBands = new(); LeftBands = new(); RightBands = new(); StereoMatchEnabled = false; ChannelBalanceDb = 0;
-        CurrentPreampDb = 0; CurrentEqSource = "未调音"; ToneSliderGains.Clear();
-        SyncAudioEnginesEq();
-        MeasurementsChanged?.Invoke(); SavedVersionChanged?.Invoke(); EqChanged?.Invoke(); AutoSave();
+        FlushEdits();
+        if (HasMeasurement)
+        {
+            var group = BuildProject();
+            group.PreviousGroups.Clear();
+            PreviousGroups.Add(group);
+        }
+        Left = Right = null;
+        LeftHistory = new(); RightHistory = new();
+        ResetPresets();
     }
 
-    /// <summary>新建项目：保留当前目标，清空测量、EQ、校验、历史和 ABCD 槽，并采用用户输入的项目名。</summary>
     public void NewProject(string? name = null)
     {
-        ProjectName = string.IsNullOrWhiteSpace(name) ? "未命名项目" : name!.Trim();
+        FlushEdits();
+        _headphoneFile = new();
+        PreviousGroups = new();
+        Left = Right = null;
+        ProjectName = string.IsNullOrWhiteSpace(name) ? "未命名项目" : name.Trim();
         HeadphoneName = "我的耳机";
-        _undoStack.Clear(); _redoStack.Clear();
         ResetGuidedRun();
-        AbcdSlots = new List<AbcdSlot>(); EnsureAbcdSlots(); ActiveAbcdSlot = 0;
-        AbcdChanged?.Invoke(); UndoRedoChanged?.Invoke(); AutoSave();
+        AutoSave();
     }
 
     private void EnsureAbcdSlots()
@@ -805,8 +863,10 @@ public sealed class EarLabSession : IDisposable
         if (AbcdSlots.Count > 4) AbcdSlots = AbcdSlots.Take(4).ToList();
         while (AbcdSlots.Count < 4)
             AbcdSlots.Add(new AbcdSlot { Name = ((char)('A' + AbcdSlots.Count)).ToString() });
-        for (int i = 0; i < 4; i++)
-            if (string.IsNullOrWhiteSpace(AbcdSlots[i].Name)) AbcdSlots[i].Name = ((char)('A' + i)).ToString();
+        foreach (var slot in AbcdSlots)
+        {
+            if (!slot.IsSaved) { slot.Name = "原声"; slot.Source = "原声"; slot.IsSaved = true; }
+        }
     }
 
     public static string SlotLetter(int index) => ((char)('A' + Math.Clamp(index, 0, 3))).ToString();
@@ -838,20 +898,30 @@ public sealed class EarLabSession : IDisposable
     private void WriteSlotCore(int index, string? name = null, bool preserveCustomName = false)
     {
         var slot = AbcdSlots[index];
-        bool hadCustomName = preserveCustomName && slot.IsSaved && !string.IsNullOrWhiteSpace(slot.Name) && slot.Name != SlotLetter(index) && slot.Name != slot.TargetName;
+        bool hadCustomName = preserveCustomName && slot.IsSaved && !string.IsNullOrWhiteSpace(slot.Name) && slot.Name != SlotLetter(index) && slot.Name != slot.TargetName && slot.Name is not ("原声" or "手动调音" or "曲线不可用");
         slot.IsSaved = true;
         if (!string.IsNullOrWhiteSpace(name)) slot.Name = name!.Trim();
-        else if (!hadCustomName) slot.Name = ActiveTarget?.Name ?? $"{SlotLetter(index)} 方案";
+        else if (!hadCustomName) slot.Name = ActiveTarget?.Name ?? (TargetId.Length > 0 ? "曲线不可用" : CurrentBands.Count > 0 || CurrentPreampDb != 0 ? "手动调音" : "原声");
         slot.TargetId = TargetId; slot.TargetName = ActiveTarget?.Name ?? "";
-        slot.Bands = CurrentBands.Where(b => b.Enabled).Take(20).Select(b => b.Clone()).ToList();
-        slot.LeftBands = LeftBands.Where(b => b.Enabled).Take(20).Select(b => b.Clone()).ToList();
-        slot.RightBands = RightBands.Where(b => b.Enabled).Take(20).Select(b => b.Clone()).ToList();
+        slot.Bands = CurrentBands.Take(20).Select(b => b.Clone()).ToList();
+        slot.LeftBands = LeftBands.Take(20).Select(b => b.Clone()).ToList();
+        slot.RightBands = RightBands.Take(20).Select(b => b.Clone()).ToList();
         slot.StereoMatchEnabled = StereoMatchEnabled;
         slot.ChannelBalanceDb = ChannelBalanceDb;
         slot.PreampDb = CurrentPreampDb; slot.Source = CurrentEqSource; slot.Verification = Verification;
         slot.ToneSliderGains = new Dictionary<string, double>(ToneSliderGains, StringComparer.OrdinalIgnoreCase);
         slot.Left = Left; slot.Right = Right;
-        slot.CalibrationName = Calibration?.Name ?? "未校准"; slot.CalibrationSha256 = CalibrationFingerprint();
+        if (Left?.IsStereoCapture == true || Right?.IsStereoCapture == true)
+        {
+            slot.CalibrationName = $"左 {Left?.CalibrationName ?? "未测"} / 右 {Right?.CalibrationName ?? "未测"}";
+            var pairKey = $"{Left?.CalibrationSha256}|{Right?.CalibrationSha256}";
+            slot.CalibrationSha256 = pairKey == "|" ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(pairKey)));
+        }
+        else
+        {
+            slot.CalibrationName = Calibration?.Name ?? "未校准";
+            slot.CalibrationSha256 = CalibrationFingerprint();
+        }
         slot.OutputDeviceName = RenderDevices.FirstOrDefault(d => d.Id == OutputDeviceId)?.Name ?? "";
         slot.InputDeviceName = CaptureDevices.FirstOrDefault(d => d.Id == InputDeviceId)?.Name ?? "";
         slot.SavedAt = DateTimeOffset.Now;
@@ -871,6 +941,8 @@ public sealed class EarLabSession : IDisposable
     {
         if (targetIndex < 0 || targetIndex > 3) return false;
         EnsureAbcdSlots();
+        _undo[targetIndex].Clear(); _redo[targetIndex].Clear();
+        AbcdSlots[targetIndex].ManualBands = ManualBands.Select(b => b.Clone()).ToList();
         WriteSlotCore(targetIndex, preserveCustomName: false);
         ActiveAbcdSlot = targetIndex;
         AbcdChanged?.Invoke(); AutoSave();
@@ -895,7 +967,7 @@ public sealed class EarLabSession : IDisposable
         _suppressAutoSync = true;
         try
         {
-            if (Targets.Any(t => t.Id == slot.TargetId)) TargetId = slot.TargetId;
+            TargetId = slot.TargetId;
             CurrentBands = slot.Bands.Take(20).Select(b => b.Clone()).ToList();
             LeftBands = slot.LeftBands?.Take(20).Select(b => b.Clone()).ToList() ?? new List<EqBand>();
             RightBands = slot.RightBands?.Take(20).Select(b => b.Clone()).ToList() ?? new List<EqBand>();
@@ -903,14 +975,13 @@ public sealed class EarLabSession : IDisposable
             ChannelBalanceDb = slot.ChannelBalanceDb;
             CurrentPreampDb = slot.PreampDb; CurrentEqSource = slot.Source; Verification = slot.Verification;
             ToneSliderGains = ToneSliderLibrary.NormalizeValues(slot.ToneSliderGains ?? slot.Verification?.ToneSliderGains);
-            Left = slot.Left; Right = slot.Right;
+            slot.Left = Left; slot.Right = Right;
             ActiveAbcdSlot = index;
-            ActiveSpeakerBridgeSlot = -1;
-            // 等响度 ABCD 切换：在开启等响匹配时计算该方案在 100–8kHz 的响度偏移并抵消到试听增益中
-            SyncAudioEnginesEq();
+            SelectHeadphonePlayback();
+
         }
         finally { _suppressAutoSync = false; }
-        EqChanged?.Invoke(); MeasurementsChanged?.Invoke(); AbcdChanged?.Invoke(); AutoSave();
+        UndoRedoChanged?.Invoke(); EqChanged?.Invoke(); AbcdChanged?.Invoke(); ScheduleSave();
         return true;
     }
 
@@ -919,8 +990,20 @@ public sealed class EarLabSession : IDisposable
     {
         if (index < 0 || index >= Speaker.AbcdSlots.Count) return false;
         var slot = Speaker.AbcdSlots[index];
-        if (!slot.HasData || (slot.ChannelEqs.Count == 0 && slot.ToneSliderGains.Count == 0)) return false;
+        Speaker.ActiveAbcdIndex = index;
+        Speaker.TargetId = slot.TargetId;
+        Speaker.ChannelEqs = slot.ChannelEqs.ToDictionary(k => k.Key, k => k.Value.Select(b => b.Clone()).ToList(), StringComparer.OrdinalIgnoreCase);
+        Speaker.ToneSliderGains = new(slot.ToneSliderGains, StringComparer.OrdinalIgnoreCase);
+        ActiveSpeakerBridgeSlot = index;
+        ResumePreset();
+        SyncAudioEnginesEq();
+        ScheduleSave(true);
+        return true;
+    }
 
+    private void SyncSpeakerAudio()
+    {
+        var slot = Speaker.AbcdSlots[ActiveSpeakerBridgeSlot];
         List<EqBand> flBands, frBands;
         if (slot.ChannelEqs.TryGetValue("FL", out var eqFl) && eqFl.Count > 0)
         {
@@ -938,33 +1021,29 @@ public sealed class EarLabSession : IDisposable
             flBands = toneBands;
             frBands = toneBands.Select(b => b.Clone()).ToList();
         }
-        if (flBands.Count == 0) return false;
-
-        double pre = Math.Min(EqMath.ComputeSafePreampDb(flBands, 48000), EqMath.ComputeSafePreampDb(frBands, 48000));
-        string layoutId = Speaker.Room.LayoutId;
-        Speaker.ActiveAbcdIndex = index;
-        ActiveSpeakerBridgeSlot = index;
-        SetStereoMatchedEq(flBands, flBands, frBands, pre, 0, $"音响 · {layoutId} · {slot.Name}", autoSave: false);
-        SaveSpeakerSession();
-        return true;
+        double pre = flBands.Count == 0 ? 0 : Math.Min(EqMath.ComputeSafePreampDb(flBands, 48000), EqMath.ComputeSafePreampDb(frBands, 48000));
+        PlaybackTrimDb = 0;
+        SpeakerPlaybackBands = flBands;
+        SpeakerPlaybackPreamp = pre;
+        Player.UpdateEq(flBands, pre, null, 0, flBands, frBands, Settings.BridgeBalanceDb, 0);
+        Bridge.UpdateEq(flBands, pre, flBands, frBands);
+        Bridge.UpdateDspControls(Settings.BridgeMasterGainDb, Settings.BridgeBalanceDb, Settings.BridgeLimiterEnabled, 0);
     }
 
     public void ClearAbcdSlot(int index)
     {
         if (index < 0 || index > 3) return;
         EnsureAbcdSlots();
-        AbcdSlots[index] = new AbcdSlot { Name = SlotLetter(index) };
-        if (ActiveAbcdSlot == index)
-        {
-            int nextSaved = Enumerable.Range(0, 4).FirstOrDefault(i => AbcdSlots[i].IsSaved, 0);
-            ActiveAbcdSlot = nextSaved;
-        }
-        AbcdChanged?.Invoke(); AutoSave();
+        if (ActiveAbcdSlot == index) PushUndoSnapshot();
+        else { _undo[index].Clear(); _redo[index].Clear(); }
+        AbcdSlots[index] = new AbcdSlot { Name = "原声", Source = "原声", IsSaved = true, Left = Left, Right = Right };
+        if (ActiveAbcdSlot == index) LoadAbcdSlot(index);
+        else { AbcdChanged?.Invoke(); AutoSave(); }
     }
 
     public bool IsActiveSlotDirty() => false;
 
-    private void OnBridgeEqChanged() => SyncAudioEnginesEq();
+
 
     // ---------------- P0.3 & P2：RLA 虚拟声卡接管与热插拔监听 ----------------
 
@@ -1006,6 +1085,18 @@ public sealed class EarLabSession : IDisposable
         return FindVirtualRenderDevice(selected) != null && (selected == VirtualSoundCardRoute.UsbIp || FindVirtualCaptureDevice(selected) != null);
     }
 
+    internal static string? ResolvePhysicalOutput(IEnumerable<AudioDeviceInfo> devices, string? requestedId, string? preferredId)
+    {
+        var physical = devices.Where(d => !string.IsNullOrWhiteSpace(d.Id) && !IsVirtualSoundCard(d)).ToArray();
+        string? Find(string? id) => physical.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))?.Id;
+        return Find(requestedId) ?? Find(preferredId) ?? physical.FirstOrDefault()?.Id;
+    }
+
+    internal static bool ShouldRestoreDefault(bool requested, bool switchedHere, bool ranWithTakeover,
+        string? managedId, string? currentId) =>
+        requested && (switchedHere || ranWithTakeover) && !string.IsNullOrWhiteSpace(managedId)
+        && string.Equals(managedId, currentId, StringComparison.OrdinalIgnoreCase);
+
     public async Task<(bool Ok, string? Warning)> StartVirtualSoundCardAsync(string? targetOutputId = null, CancellationToken ct = default)
     {
         RefreshDevicesInternal();
@@ -1018,11 +1109,9 @@ public sealed class EarLabSession : IDisposable
                 : "未检测到内核虚拟声卡播放端点，请确认旧内核驱动已安装并开启测试签名。");
         if (route == VirtualSoundCardRoute.KernelDriver && cap == null)
             throw new InvalidOperationException("未检测到内核虚拟声卡采集端点，请确认旧内核驱动工作正常。");
-        string outId = targetOutputId ?? Settings.RlaAudioOutputId;
-        if (string.IsNullOrEmpty(outId) || RenderDevices.All(d => d.Id == outId && IsVirtualSoundCard(d)) || RenderDevices.All(d => d.Id != outId))
-            outId = RenderDevices.FirstOrDefault(d => !IsVirtualSoundCard(d) && d.Id == OutputDeviceId)?.Id
-                    ?? RenderDevices.FirstOrDefault(d => !IsVirtualSoundCard(d))?.Id ?? "";
-        if (string.IsNullOrEmpty(outId)) throw new InvalidOperationException("没有可用的真实耳机输出设备。");
+        string outId = ResolvePhysicalOutput(RenderDevices, targetOutputId ?? Settings.RlaAudioOutputId, OutputDeviceId)
+            ?? throw new InvalidOperationException("没有可用的真实耳机输出设备。");
+        ct.ThrowIfCancellationRequested();
         Settings.RlaAudioOutputId = outId;
         SaveSettings();
 
@@ -1031,66 +1120,66 @@ public sealed class EarLabSession : IDisposable
         SyncAudioEnginesEq();
         Player.Stop();
 
-        string? warning = null;
-        if (Settings.AutoTakeoverWindowsDefault && ren != null)
+        bool takeover = Settings.AutoTakeoverWindowsDefault;
+        string? before = takeover ? WindowsAudioPolicy.GetDefaultRenderDeviceId() : null;
+        int generation;
+        lock (_routeGate) generation = ++_routeGeneration;
+
+        // 必须先打开音频设备。启动失败或取消时，本次还没有切换 Windows 输出。
+        bool kernel = route == VirtualSoundCardRoute.KernelDriver;
+        await Bridge.StartAsync(kernel ? cap!.Id : ren.Id, outId, ct, captureFromInputEndpoint: kernel);
+        lock (_routeGate)
         {
-            string? curDef = WindowsAudioPolicy.GetDefaultRenderDeviceId();
-            var curDev = RenderDevices.FirstOrDefault(d => d.Id == curDef);
-            if (!string.IsNullOrEmpty(curDef) && !IsVirtualSoundCard(curDev))
+            if (generation != _routeGeneration || !Bridge.GetStatus().IsRunning)
+                throw new OperationCanceledException("虚拟声卡启动已停止。");
+            if (!takeover || !Settings.AutoTakeoverWindowsDefault) return (true, null);
+
+            var current = WindowsAudioPolicy.GetDefaultRenderDeviceId();
+            if (string.IsNullOrWhiteSpace(current) || !string.Equals(current, before, StringComparison.OrdinalIgnoreCase))
+                return (true, "启动期间系统默认输出已变化或无法读取，已保留系统选择。");
+
+            if (string.Equals(current, ren.Id, StringComparison.OrdinalIgnoreCase))
             {
-                Settings.PreviousDefaultRenderId = curDef;
-                SaveSettings();
+                // USB 自动挂载后可能已是默认。允许用户主动停止时切回 DAC，但不据此认领系统接管。
+                if (!string.Equals(_defaultRoute?.Endpoint, ren.Id, StringComparison.OrdinalIgnoreCase))
+                    _defaultRoute = new(ren.Id, outId, false, true);
+                return (true, null);
             }
-            if (!string.Equals(curDef, ren.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                if (WindowsAudioPolicy.TrySetDefaultRenderDevice(ren.Id, out string? err))
-                    _weSwitchedWindowsDefault = true;
-                else
-                    warning = err;
-            }
+
+            var previous = ResolvePhysicalOutput(RenderDevices, current, _defaultRoute?.PhysicalOutput ?? outId) ?? outId;
+            bool switched = WindowsAudioPolicy.TrySetDefaultRenderDevice(ren.Id, out var warning);
+            // Windows 会依次设置多个音频角色，部分失败时多媒体输出也可能已经切换。
+            if (switched || string.Equals(WindowsAudioPolicy.GetDefaultRenderDeviceId(), ren.Id, StringComparison.OrdinalIgnoreCase))
+                _defaultRoute = new(ren.Id, previous, true, true);
+            return (true, warning);
         }
-        if (route == VirtualSoundCardRoute.UsbIp)
-        {
-            // USB/IP playback-only cable: capture the normal Windows playback endpoint.
-            await Bridge.StartAsync(ren!.Id, outId, ct, captureFromInputEndpoint: false);
-        }
-        else
-        {
-            // Legacy test-signed paired kernel cable: capture its paired recording endpoint.
-            await Bridge.StartAsync(cap!.Id, outId, ct, captureFromInputEndpoint: true);
-        }
-        return (true, warning);
     }
 
-    public string? StopVirtualSoundCard(bool restoreDefault = true)
+    public string? StopVirtualSoundCard(bool restoreDefault = true) => StopVirtualSoundCardCore(restoreDefault, false);
+
+    private string? StopVirtualSoundCardCore(bool restoreDefault, bool disposing)
     {
-        Bridge.Stop();
-        string? restoreWarning = null;
-        if (restoreDefault)
+        DefaultRoute? owned;
+        int generation;
+        lock (_routeGate)
         {
-            RefreshDevicesInternal();
-            string curDef = WindowsAudioPolicy.GetDefaultRenderDeviceId() ?? "";
-            var curDev = RenderDevices.FirstOrDefault(d => d.Id == curDef);
-            // A newly attached USB audio device may become the Windows default before
-            // Start runs. Stop must still return the user to a physical DAC in that case.
-            if (_weSwitchedWindowsDefault || !string.IsNullOrEmpty(Settings.PreviousDefaultRenderId) || IsVirtualSoundCard(curDev))
-            {
-                string prevId = Settings.PreviousDefaultRenderId;
-                var target = !string.IsNullOrEmpty(prevId) ? RenderDevices.FirstOrDefault(d => d.Id == prevId && !IsVirtualSoundCard(d)) : null;
-                target ??= RenderDevices.FirstOrDefault(d => !IsVirtualSoundCard(d) && (d.Id == Settings.RlaAudioOutputId || d.Id == OutputDeviceId));
-                target ??= RenderDevices.FirstOrDefault(d => !IsVirtualSoundCard(d));
-                bool restored = true;
-                if (target != null && !string.Equals(target.Id, curDef, StringComparison.OrdinalIgnoreCase))
-                    restored = WindowsAudioPolicy.TrySetDefaultRenderDevice(target.Id, out restoreWarning);
-                _weSwitchedWindowsDefault = false;
-                if (restored)
-                {
-                    Settings.PreviousDefaultRenderId = "";
-                    SaveSettings();
-                }
-            }
+            generation = ++_routeGeneration;
+            owned = _defaultRoute;
+            _defaultRoute = null;
         }
-        return restoreWarning;
+        Bridge.Stop();
+        if (owned == null || !restoreDefault || (disposing && !owned.SwitchedHere)) return null;
+        RefreshDevicesInternal();
+        var target = ResolvePhysicalOutput(RenderDevices, owned.PhysicalOutput, Settings.RlaAudioOutputId);
+        lock (_routeGate)
+        {
+            if (generation != _routeGeneration ||
+                !ShouldRestoreDefault(restoreDefault, owned.SwitchedHere, owned.RanWithTakeover && Settings.AutoTakeoverWindowsDefault,
+                    owned.Endpoint, WindowsAudioPolicy.GetDefaultRenderDeviceId())) return null;
+            if (target == null) return "未找到可用物理输出，请连接耳机或扬声器后检查 Windows 声音设置。";
+            WindowsAudioPolicy.TrySetDefaultRenderDevice(target, out var warning);
+            return warning;
+        }
     }
 
     private void ScheduleDeviceRefresh(string? removedId = null)
@@ -1110,7 +1199,7 @@ public sealed class EarLabSession : IDisposable
                 if (st.IsRunning && !string.IsNullOrEmpty(removedId) && string.Equals(removedId, Settings.RlaAudioOutputId, StringComparison.OrdinalIgnoreCase))
                 {
                     StopVirtualSoundCard(restoreDefault: true);
-                    WatcherNotice?.Invoke("当前耳机输出已拔出，已安全停止虚拟声卡并还原系统默认设备。");
+                    WatcherNotice?.Invoke("当前耳机输出已拔出，虚拟声卡已停止。");
                 }
                 else if (Settings.AutoRouteOnDacPlugIn && !st.IsRunning)
                 {
@@ -1130,10 +1219,11 @@ public sealed class EarLabSession : IDisposable
 
     public void Dispose()
     {
+        FlushEdits();
         _watcherDebounce?.Cancel();
         _watcherDebounce?.Dispose();
-        _deviceWatcher.Dispose();
-        StopVirtualSoundCard(restoreDefault: true);
+        _deviceWatcher?.Dispose();
+        if (_deviceWatcher is not null) StopVirtualSoundCardCore(restoreDefault: true, disposing: true);
         Bridge.Dispose();
         Player.Dispose();
     }

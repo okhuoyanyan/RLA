@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     {
         _session = session;
         InitializeComponent();
+        VersionText.Text = AppStorage.VersionLabel;
         _pages["home"] = new HomeView(session);
         _pages["speaker"] = new SpeakerView(session);
         _pages["measure"] = new MeasurementView(session);
@@ -41,7 +42,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        try { _session.AutoSave(); _session.SaveSpeakerSession(); } catch { }
+        try { _session.FlushEdits(); _session.AutoSave(); _session.SaveSpeakerSession(); } catch { }
         if (!_forceExit && _session.Settings.MinimizeToTray && _session.Bridge.GetStatus().IsRunning)
         {
             e.Cancel = true;
@@ -182,6 +183,20 @@ public partial class MainWindow : Window
         var mods = Keyboard.Modifiers;
         var hv = _pages.TryGetValue("home", out var hvObj) ? hvObj as HomeView : null;
 
+        if (_current == "speaker" && _pages["speaker"] is SpeakerView room)
+        {
+            if (mods == ModifierKeys.None)
+            {
+                int number = e.Key switch { Key.D1 or Key.NumPad1 => 0, Key.D2 or Key.NumPad2 => 1, Key.D3 or Key.NumPad3 => 2, Key.D4 or Key.NumPad4 => 3, _ => -1 };
+                if (number >= 0 && room.TrySwitchAbcdByShortcut(number)) { e.Handled = true; return; }
+            }
+            if (mods.HasFlag(ModifierKeys.Control))
+            {
+                if (e.Key == Key.S) { room.SaveByShortcut(); e.Handled = true; return; }
+                if (e.Key is Key.Z or Key.Y) { room.UndoRoomEdit(e.Key == Key.Y || mods.HasFlag(ModifierKeys.Shift)); e.Handled = true; return; }
+            }
+        }
+
         if ((mods & ModifierKeys.Control) != 0 && (mods & ModifierKeys.Alt) == 0)
         {
             bool shift = (mods & ModifierKeys.Shift) != 0;
@@ -207,8 +222,7 @@ public partial class MainWindow : Window
             }
             else if (e.Key == Key.S)
             {
-                _session.AutoSave();
-                hv?.ShowShortcutHint("已保存当前调音工程 (Ctrl+S)");
+                hv?.SaveByShortcut();
                 e.Handled = true;
                 return;
             }

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using EarLab.App.Audio;
 using EarLab.Dsp;
 
@@ -10,6 +11,7 @@ public sealed class AbcdSlot
     public string Name { get; set; } = "";
     public string TargetId { get; set; } = "";
     public string TargetName { get; set; } = "";
+    public List<EqBand> ManualBands { get; set; } = new();
     public List<EqBand> Bands { get; set; } = new();
     public List<EqBand> LeftBands { get; set; } = new();
     public List<EqBand> RightBands { get; set; } = new();
@@ -19,8 +21,12 @@ public sealed class AbcdSlot
     public string Source { get; set; } = "";
     public Dictionary<string, double> ToneSliderGains { get; set; } = new();
     public AutoTuneVerification? Verification { get; set; }
-    public MeasurementResult? Left { get; set; }
-    public MeasurementResult? Right { get; set; }
+    [JsonIgnore] public MeasurementResult? Left { get; set; }
+    [JsonPropertyName("Left"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MeasurementResult? LegacyLeft { get => null; set => Left = value; }
+    [JsonIgnore] public MeasurementResult? Right { get; set; }
+    [JsonPropertyName("Right"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MeasurementResult? LegacyRight { get => null; set => Right = value; }
     public string RecipeId { get; set; } = "";
     public string RecipeName { get; set; } = "";
     public double RecipeStrength { get; set; }

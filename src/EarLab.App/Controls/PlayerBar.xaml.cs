@@ -58,17 +58,19 @@ public partial class PlayerBar : UserControl
             PlayButton.Content = st.IsPlaying ? "暂停" : "播放";
             PlayButton.IsEnabled = st.HasTrack || _session.Player.GetState().HasTrack;
             PrevButton.IsEnabled = st.HasTrack; NextButton.IsEnabled = st.HasTrack; StopButton.IsEnabled = st.HasTrack;
-            EqCheck.IsEnabled = st.HasTrack; EqCheck.IsChecked = st.EqEnabled;
-            AbButton.IsEnabled = st.ReferenceAvailable;
-            AbButton.Content = st.ReferenceAvailable ? (st.UseReference ? "对比：对比版本" : "对比：当前调音") : "A/B 对比（先保存）";
+            int index = _session.ActiveSpeakerBridgeSlot;
+            string label = index >= 0
+                ? $"音响 {EarLabSession.SlotLetter(index)} · {Views.SpeakerView.SpeakerLabel(_session.Speaker.AbcdSlots[index], index)}"
+                : $"耳机 {EarLabSession.SlotLetter(_session.ActiveAbcdSlot)} · {_session.AbcdSlots[_session.ActiveAbcdSlot].Name}";
+            string trim = index < 0 && _session.Settings.LoudnessMatchAbcd ? $" · 等响 {_session.PlaybackTrimDb:0.0} dB" : "";
             string idleOut = _session.RenderDevices.FirstOrDefault(d => d.Id == _session.OutputDeviceId)?.Name ?? "输出未选";
             OutputBadge.Text = !string.IsNullOrWhiteSpace(st.OutputText) ? st.OutputText : (st.HasTrack ? idleOut : "试听输出 · " + idleOut);
             OutputBadge.ToolTip = string.IsNullOrWhiteSpace(st.OutputText) ? idleOut : st.OutputText;
-            if (!string.IsNullOrEmpty(st.Error))
+            if (_session.SaveError != null || !string.IsNullOrEmpty(st.Error))
             {
-                MessageText.Text = st.Error;
+                MessageText.Text = _session.SaveError ?? st.Error;
                 MessageText.Foreground = (Brush)FindResource("RedBrush");
-                MessageText.ToolTip = st.Error;
+                MessageText.ToolTip = MessageText.Text;
             }
             else if (!st.HasTrack)
             {
@@ -77,12 +79,12 @@ public partial class PlayerBar : UserControl
             }
             else if (st.IsPlaying)
             {
-                MessageText.Text = st.UseReference ? "正在听：已保存的对比版本" : (st.EqEnabled ? "正在听：当前调音（实时 EQ）" : "正在听：无 EQ 直通（近似响度对齐）");
+                MessageText.Text = st.EqEnabled ? $"正在听 {label}{trim}" : "正在听原声";
                 MessageText.Foreground = (Brush)FindResource("TextSecondary"); MessageText.ToolTip = null;
             }
             else
             {
-                MessageText.Text = st.ReferenceAvailable ? "已暂停 · 可用 A/B 对比当前与初始版本" : "已暂停 · 可在微调页保存对比版本";
+                MessageText.Text = "已暂停 · " + label;
                 MessageText.Foreground = (Brush)FindResource("TextMuted"); MessageText.ToolTip = null;
             }
         }
@@ -108,20 +110,40 @@ public partial class PlayerBar : UserControl
     private void NextButton_Click(object sender, RoutedEventArgs e) { _session?.Player.Next(); RefreshUi(); }
     private void PrevButton_Click(object sender, RoutedEventArgs e) { _session?.Player.Previous(); RefreshUi(); }
 
-    private void EqCheck_Click(object sender, RoutedEventArgs e)
+    private bool _holding;
+
+    private void OriginalDown(object sender, MouseButtonEventArgs e)
     {
-        if (_updating || _session == null) return;
-        _session.SetEqEnabled(EqCheck.IsChecked == true);
-        RefreshUi();
+        e.Handled = true;
+        AbButton.Focus();
+        AbButton.CaptureMouse();
+        StartOriginal();
     }
 
-    private void AbButton_Click(object sender, RoutedEventArgs e)
+    private void StartOriginal()
     {
-        if (_session == null) return;
-        var st = _session.Player.GetState();
-        if (!st.ReferenceAvailable) return;
-        _session.UseReference(!st.UseReference);
-        RefreshUi();
+        if (_holding || _session == null) return;
+        _holding = true;
+        _session.SetEqEnabled(false);
+        _session.Bridge.SetEqEnabled(false);
+    }
+
+    private void OriginalUp(object sender, RoutedEventArgs e)
+    {
+        if (!_holding) return;
+        _holding = false;
+        AbButton.ReleaseMouseCapture();
+        _session?.ResumePreset();
+    }
+
+    private void OriginalKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && !e.IsRepeat) { e.Handled = true; StartOriginal(); }
+    }
+
+    private void OriginalKeyUp(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space) { e.Handled = true; OriginalUp(sender, e); }
     }
 
     private void SeekSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) { _draggingSeek = true; }

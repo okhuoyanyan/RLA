@@ -1,121 +1,93 @@
 <div align="center">
-  <img src="src/EarLab.App/Assets/RLA-256.png" width="96" height="96" alt="RLA Logo" />
-  <h1>RLA · 声学工作台（RL Acoustics）</h1>
-  <p>Windows 本地全链路声学工作台：耳机测量与主观调音 · 2D/3D 房间摆位与声学体检 · 免测试模式虚拟声卡接管</p>
+  <img src="src/EarLab.App/Assets/RLA-256.png" width="96" height="96" alt="RLA" />
+  <h1>RLA · 声学工作台</h1>
+  <p>测量耳机、对比调音、优化房间摆位，让 Windows 播放的声音也能用上你的 EQ。</p>
   <p>
-    <strong>.NET 10 / WPF</strong> ·
-    <strong>自包含零依赖分发</strong> ·
-    <strong>免测试模式 USB/IP 虚拟声卡</strong> ·
-    <strong>本地优先 · 无账号 / 无遥测</strong>
+    <a href="https://github.com/okhuoyanyan/RLA/releases/download/v1.0.9/RLA-v1.0.9-win-x64.zip"><strong>下载 RLA 1.0.9 · Windows x64</strong></a>
+    &nbsp; · &nbsp; <a href="https://github.com/okhuoyanyan/RLA/releases/latest">最新版本与校验文件</a>
+    &nbsp; · &nbsp; <a href="#耳机检测报告">报告示例</a>
   </p>
+  <p>Windows 10 / 11 x64　·　内置 .NET 10 桌面运行时　·　项目保存在本机</p>
 </div>
 
----
+## 第一次使用
 
-## 简介
+从发布页下载 `RLA-v1.0.9-win-x64.zip`，完整解压后双击 `RLA.exe`。请把 `data` 和 `usbip` 两个目录留在程序旁边。耳机和音响测量可以直接使用，虚拟声卡按需启用。
 
-**RLA**（RL Acoustics）是与 **RLP（RLPlayer）** 配套的 Windows 本地声学与调音中枢，覆盖从**测量 → 房间/耳机分析 → 直观调音 → 全局接管 Windows 声音**的完整链路：
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 看耳机的原始声音特点 | 在「耳机工作台」选择设备和校准文件，给项目填上型号，再开始测量。 |
+| 用同一段音乐对比调音 | 让 A 保持原声，在 B、C 选择不同目标曲线，在 D 手动调拉条。播放时点击字母切换。 |
+| 改善沙发附近的听感 | 在「音响工作台」画出房间、放好音箱和座位，选「听音区 · 5 点」，先做 3D 静音预演。 |
+| 让其他播放器使用 RLA 的调音 | 进入「RLA 虚拟声卡」，选好实际出声的设备和方案，再启动接管。 |
 
-- 面向普通玩家：不用看懂复杂频响，拖动听感拉杆、摆好房间与家具，就能得到直观建议与好听的声音；
-- 面向进阶发烧友：提供专业 20 段 PEQ、时域 / CSD、ETC 回声 X 光、RT60 / T30 / C50、低频驻波热力图、等响 ABX 盲听以及 Equalizer APO / RLP 无缝互通。
+**项目和预设**　耳机、音响工作台各有四套独立方案。新测量完成后，A/B/C/D 共用本次测量，初始都保留原声。切换时自动记住各自设置。要跨电脑使用或长期留档，请在「项目文件」中保存整个项目。
 
----
+正式版的本机配置与工作进度位于 `%LOCALAPPDATA%\RLA\`。预览版使用独立目录。从预览版转到正式版时，先在预览版保存项目，再到正式版读取项目文件。
 
-## 核心功能
+## 耳机检测报告
 
-### 1. 耳机工作台
-- **校准与测量**：支持标准 ARTA / REW 兼容麦克风与人工耳校准文件扣除法、气密性预检、自动音量校准与单耳/双耳同步测量。
-- **多维主观听感调音台**：覆盖男/女低中高声部与肥厚/力量/清晰/齿音维度，以及鼓组、贝斯、吉他、键盘、弦乐（小/中/大提琴）、管乐等多维乐器频段拉杆；所拉即所见、所拉即所听。
-- **专业 PEQ 与对比**：20 段参数均衡、左右耳独立修正、通道平衡建议、`Ctrl+Z / Ctrl+Y` 撤销重做、顶部 **A/B/C/D 即时自动保存槽**、等响对比与 ABX 盲听对比。
-- **检测与导出**：客观测评向「耳机检测报告」、时域 / CSD 分析；支持导出 Equalizer APO（含双耳独立 `Channel: L/R`）、CSV 曲线、Markdown 检测报告，并支持与 **RLP** 播放器 16 组 EQ 双向互通。
+测量前先分清两种曲线。**校准文件**用于补偿人工耳或麦克风的测量偏差。**目标曲线**用于调音，可以留空。报告使用原机实测数据，在所选参考库里寻找最接近的曲线。切换「入耳式 / 头戴式」只影响比较结果，原测量和当前 EQ 都会保留。
 
-### 2. 音响工作台（房间优先设计）
-- **主流多声道布局**：支持 `2.0`、`2.1`、`4.0`、`4.1`、`5.1`、`7.1`、`5.1.2`、`7.1.2`、`5.1.4`、`7.1.4` 与虚拟声道映射。
-- **交互式 2D 平面 + 3D 空间建模**：
-  - 支持标准矩形、四种 L 型与任意自定义多边形（双击改墙长、右键改夹角/增删节点、拖拽自动正交吸附，变形时全员同步平移）；
-  - 支持茶几、器材架、书桌、书架、边柜、椅子等家具建模：**4 条边与 4 个角点均可锚定对边无抖动推拉**，并支持长宽高数字直改、L 型凹角越界保护与贴墙自动吸附；
-  - 书架 / 柜子 / 器材架真实参与第一反射点射线检测（书架正面标注天然散射、硬质柜面标注吸音防共振）；
-  - 明确标定 **天花板吸音云** 与 **地面厚羊毛地毯 / 桌面吸音垫** 第一反射点，3D 视图自带实时 2D 投影标签与色块图例；
-  - 3D 支持左键拖动物品、右键旋转、**中键平移**、滚轮缩放、耳切法地板与精确背墙剖视；「皇帝位人耳视角」支持原地转头观察。
-- **一键寻优与低频热力图**：综合三角声场、SBIR 边界干涉、层高模态与 **28–95 Hz 低音炮驻波耦合评分**，实时生成联动声源位置的低频声压热力图。
-- **声学体检与回声 X 光**：提供扫频倒计时与麦克风摆位指引、ETC 早期反射脉冲与回声椭圆定位、RT60 / T30 / C50、低频拖尾、吸音棉/低频陷阱改造前后裁决、功放延时速查表（天空声道按真实 3D 直线距离计算）。
+| 测量方式 | 适合的设备 | 能看到什么 |
+| --- | --- | --- |
+| 单耳轮流测试 | 一个夹具、一路麦克风 | 按提示换边。M1 扫频保留有效脉冲时，可分析频响和 3D 瀑布图。 |
+| 双耳同步测试 | 两个人工耳、两路独立输入 | 先分左右试音，排查复制通道、反接和串音，再用 M2 粉红噪声同步测量频响。M2 不生成瀑布图。 |
 
-### 3. RLA 虚拟声卡（免测试模式 · 全自包含）
-- **零外部安装**：内置 Go 用户态 UAC1 纯播放服务端 **`RlaUsbAudio.exe`**（`RLA AUDIO USB 01`）与 **微软 WHCP 签名的 `usbip2` 纯驱动包**（`usbip2_ude` + `usbip2_filter`，仅 2.5 MB，不含第三方 GUI / 快捷方式 / 测试模式开关）。
-- **一键接管**：点击「启动并接管 Windows 声音」即可自动注册内置驱动（仅首次）、后台启动 `RlaUsbAudio.exe`、挂载虚拟端点、接管 Windows 默认输出并在停止/退出时自动还原原物理 DAC。
-- **8 组独立热切槽**：分区显示 **耳机工作台（A / B / C / D）** 与 **音响工作台（A / B / C / D）** 共 8 组方案，点击热切互不覆盖。
-- **实时引擎与互通**：默认共享输出（稳定无爆音）、防爆软限幅器、实时立体声电平表、主增益/声道平衡、最小化系统托盘、USB DAC 热插拔自动路由，并支持一键读取 **RLP 播放器 16 组 EQ**。
+双耳测量完成后可自动打开报告。点击 **复制图片** 或 **复制 HTML** 即可粘贴，也能保存 PNG 长图和内嵌图片的离线 HTML。
 
----
+- **频响怎么看**　图中的圆点标出一个显著峰谷。下方的数值是整段相对参考的平均偏差。程序根据峰谷宽度、方向和左右耳一致性，从调音拉条库匹配人声和乐器特点。数据充分时显示 2–4 项。
+- **瀑布图怎么看**　图线越高，表示该频点在对应时刻的残留越强。记录足够时可覆盖 60 Hz–10 kHz、0–40 ms。程序会用不同时间窗和原始脉冲核对持续余振。还想查看热力图，可打开工作台的「时域 / CSD」。
+- **听感如何理解**　这些描述是由测量推算的试听线索。耳塞佩戴、密封程度和人工耳都会影响结果，尤其是 8 kHz 以上。耳机余振和房间混响需要分别解读。
 
-## 开箱使用
+<details>
+<summary>展开查看一张由 RLA 生成的报告（模拟数据）</summary>
 
-发布目录 `dist/RLA/` 已内置：
-- **.NET 10 Desktop Runtime**（Windows 11 不预装，本发布包已自包含，无需另装）；
-- **内置 USB/IP 纯驱动组件**（`usbip/`，无需单独下载安装 USBip）；
-- **标准目标曲线库与 OPRA 数据库**（`data/`）。
+<p align="center">
+  <img src="docs/screenshots/headphone-report-demo.png" width="480" alt="虚构的演示耳机报告，包含频响峰谷、听感倾向、3D 瀑布图和余振解读" />
+</p>
+</details>
 
-用户只需解压并双击 **`RLA.exe`** 即可使用；所有个人配置、工程与测量数据均保存在本机 `%LOCALAPPDATA%\RLA\`（无账号、无云端上传、无遥测）。
+## 音响和房间
 
----
+在 2D 平面图中设置墙体、家具、音箱和听音位，再切到 3D 检查耳高、音箱朝向和麦克风位置。支持矩形、L 型、自定义多边形房间及从 2.0 到 7.1.4 的多种布局。
 
-## 开发与构建
+| 测点方案 | 适用场景 | 如何使用数据 |
+| --- | --- | --- |
+| 单点 · 主听位 | 只有一个固定座位，或想快速比较两次摆位 | 使用主听位测量。 |
+| 听音区 · 5 / 9 / 25 点 | 需要照顾头部移动范围或多张座椅 | 使用多点平均频响调音。回声和混响分析保留主听位的时间信息。 |
+| 主听位 + 四角 | 排查房间角落的低频堆积 | 四角结果可分别查看，调音只使用主听位。 |
 
-### 环境要求
-- Windows 10/11 (x64)
-- [.NET 10 SDK](https://dotnet.microsoft.com/)
-- （可选，仅修改虚拟声卡 Go 端时需要）Go 1.24+
+静音预演会标出麦克风位置。正式扫频从主听位开始，移动麦克风后逐点确认，失败时可以只重测当前点。完成后可结合低频驻波热力图、第一反射点、回声定位、混响和声道延时调整摆位。
 
-### 常用命令
+## 调音、播放与虚拟声卡
+
+- 调音台提供 62 条人声与乐器拉条、20 段参数均衡（PEQ）、左右独立修正、等响对比和 ABX 盲听。支持 `Ctrl+Z` 撤销、`Ctrl+Y` 重做。
+- 可导出 CSV 频响和 Equalizer APO 配置，也可与 RLPlayer 的 16 个 EQ 槽位互通。RLPlayer 3.6.24 起支持单独写入所选 EQ 槽位，保留播放器当前的 A–D 配置组。
+- 虚拟声卡可切换耳机和音响工作台的八套方案。首次启动可能需要管理员权限注册随包提供的 USB/IP 驱动。结束接管时请检查 Windows 默认输出是否已恢复到原设备。
+
+## 从源码构建
+
+在 Windows x64 安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)，在仓库根目录打开 PowerShell。主程序使用仓库内的 USB 音频助手和驱动文件，构建桌面端无需安装 Go。
 
 ```powershell
-# 构建
-dotnet build src/EarLab.App/EarLab.App.csproj -c Release
-
-# 运行 DSP 单元测试（38 项）
-dotnet test tests/EarLab.Dsp.Tests/EarLab.Dsp.Tests.csproj -c Release
-
-# 测试并编译内置 USB/IP 纯播放服务端 RlaUsbAudio.exe
-cd driver/vendor/virtual-cables/src
-go test ./...
-go build -ldflags "-s -w" -o ../../../tools/RlaUsbAudio/RlaUsbAudio.exe ./cmd/virtualcables
-
-# 一键发布自包含正式版到 dist/RLA/
-dotnet publish src/EarLab.App/EarLab.App.csproj -p:PublishProfile=Release
+dotnet build EarLab.slnx -c Release
+dotnet test EarLab.slnx -c Release --no-build
+dotnet publish src/EarLab.App/EarLab.App.csproj -c Release -p:PublishProfile=Release
 ```
 
----
+发布结果位于 `dist\RLA\`。测试覆盖频响、衰减、声道识别、多点测量、项目存取和播放切换。自动化测试使用离线数据，实际声卡和驱动还需在对应硬件上验证。
 
-## 目录结构
+| 目录 | 内容 |
+| --- | --- |
+| `src/EarLab.App` | WPF 桌面界面、测量流程、报告绘制、播放和虚拟声卡控制 |
+| `src/EarLab.Dsp` | 信号处理、曲线拟合、听感拉条、房间几何和测点规划 |
+| `tests/EarLab.App.Tests`、`tests/EarLab.Dsp.Tests` | 工作台与算法测试 |
+| `data` | 目标曲线库和 OPRA 数据库 |
+| `driver/tools/RlaUsbAudio`、`driver/usbip/pkg` | USB 音频助手以及随包提供的 USB/IP 组件 |
 
-```text
-src/
-  EarLab.Dsp/          核心 DSP、EQ 拟合、声学分析、房间几何与寻优算法
-  EarLab.App/          WPF 桌面端（耳机工作台 / 音响工作台 / RLA 虚拟声卡）
-tests/
-  EarLab.Dsp.Tests/    DSP 与房间声学算法单元测试（xUnit）
-driver/
-  usbip/pkg/           微软 WHCP 签名的 usbip2 纯驱动与 CLI 组件（2.5 MB）
-  tools/RlaUsbAudio/   编译后的 Go 用户态 UAC1 纯播放服务端
-  vendor/virtual-cables/ 修改后的 USB/IP + UAC1 Go 源码及开源许可证
-data/                  内置标准目标曲线与 OPRA 数据库
-exports/RL-Icons/RLA/  RLA 官方多尺寸图标资源
-```
+## 许可证与致谢
 
----
+RLA 使用 [GPL-3.0-or-later](LICENSE)。项目使用 NAudio、MathNet.Numerics、Virtual-Cables、usbip-win2、Go、rsrc 和 AutoEq 等开源成果。相关许可见 [驱动及助手许可](driver/licenses/virtual-cables) 和 [AutoEq 许可](data/targets/AutoEq-LICENSE.txt)。
 
-## 开源组件与致谢
-
-- **`usbip-win2`**（BSD-2-Clause）：提供微软 WHCP（经 OSSign 签名）的 `usbip2_ude` / `usbip2_filter` 内核传输驱动。
-- **`Virtual-Cables`**（BSD-2-Clause）：用户态 USB/IP 与 UAC1 协议实现基础（本项目已移除录音端点收敛为纯播放并重命名为 `RLA AUDIO USB`）。
-- **`Go`**（BSD-3-Clause）与 **`rsrc`**（MIT）
-- **`NAudio`**（MIT）与 **`MathNet.Numerics`**（MIT）
-- **`AutoEq`** 目标曲线数据（见 `data/targets/AutoEq-LICENSE.txt`）
-
----
-
-## 许可证
-
-本项目与 RLPlayer（RLP）保持一致，采用 **GPL-3.0-or-later**（GNU General Public License v3.0）开源发布，详见 [LICENSE](LICENSE)。
-
-内含的第三方开源组件（`usbip-win2` BSD-2-Clause、`Virtual-Cables` BSD-2-Clause、`Go` BSD-3-Clause、`rsrc` MIT、`NAudio` MIT、`MathNet.Numerics` MIT 等）均与 GPL-3.0 兼容，并各自保留原版权与许可声明（详见 `driver/vendor/virtual-cables/LICENSE.txt` 与 `LICENSES/`）。
+瀑布图判读参考了 [REW 的窗口与时间分辨率说明](https://www.roomeqwizard.com/help/help/html/graph_waterfall.html)、[RTINGS 的耳机瀑布图对照实验](https://www.rtings.com/headphones/learn/research/csd-testing) 和 [Toole 与 Olive 的共振听感研究](https://aes.org/publications/elibrary/elibrary-page/?id=4915)。RLA 的筛选阈值用于提示值得关注的频段，无法直接判定听者能否察觉。

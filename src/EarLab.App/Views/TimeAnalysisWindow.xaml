@@ -9,44 +9,46 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel Grid.Row="0">
             <TextBlock Text="时域 / CSD 瀑布图分析" FontSize="23" FontWeight="Bold"/>
-            <TextBlock Text="通用 ARTA 风格累积频谱衰减（频率 × 时间 × 电平），支持拖动微调 3D 视角或切回 2D 热力图。仅 M1 同设备扫频含有效相位/时域信息。" FontSize="12" Foreground="#A8B9CC" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            <TextBlock Text="查看声音在脉冲峰值后如何衰减。两档预设与报告使用相同算法，这里可分耳查看。" FontSize="12" Foreground="#A8B9CC" Margin="0,4,0,0" TextWrapping="Wrap"/>
         </StackPanel>
-        <WrapPanel Grid.Row="1" Margin="0,10,0,0" VerticalAlignment="Center">
-            <TextBlock Text="耳别" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
-            <ComboBox x:Name="SideCombo" Width="92" Margin="6,0,12,0" SelectionChanged="Option_Changed"/>
-
-            <RadioButton x:Name="View3DRadio" Style="{StaticResource SegmentedRadio}" Content="3D 瀑布图" IsChecked="True" Padding="10,4" Margin="0,0,4,0" Checked="Option_Changed"/>
-            <RadioButton x:Name="View2DRadio" Style="{StaticResource SegmentedRadio}" Content="2D 热力图" Padding="10,4" Margin="0,0,12,0" Checked="Option_Changed"/>
-
-            <TextBlock Text="时间窗" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
-            <ComboBox x:Name="SpanCombo" Width="82" Margin="6,0,12,0" SelectionChanged="Option_Changed">
-                <ComboBoxItem Content="5 ms" Tag="5" IsSelected="True"/>
-                <ComboBoxItem Content="10 ms" Tag="10"/>
-                <ComboBoxItem Content="25 ms" Tag="25"/>
-                <ComboBoxItem Content="50 ms" Tag="50"/>
-            </ComboBox>
-
-            <TextBlock Text="动态范围" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
-            <ComboBox x:Name="RangeCombo" Width="82" Margin="6,0,12,0" SelectionChanged="Option_Changed">
-                <ComboBoxItem Content="40 dB" Tag="40" IsSelected="True"/>
-                <ComboBoxItem Content="50 dB" Tag="50"/>
-                <ComboBoxItem Content="60 dB" Tag="60"/>
-            </ComboBox>
-
-            <TextBlock Text="归一" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
-            <ComboBox x:Name="NormCombo" Width="138" Margin="6,0,10,0" SelectionChanged="Option_Changed">
-                <ComboBoxItem Content="全局峰值（标准）" Tag="global" IsSelected="True"/>
-                <ComboBoxItem Content="各频点峰值" Tag="perfreq"/>
-            </ComboBox>
-
-            <TextBlock x:Name="HeaderInfoText" FontSize="11.5" Foreground="#8FA6BD" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        </WrapPanel>
+        <StackPanel Grid.Row="1" Margin="0,12,0,0">
+            <DockPanel>
+                <TextBlock Text="耳别" FontSize="13" Foreground="#9CB2C8" VerticalAlignment="Center"/>
+                <ComboBox x:Name="SideCombo" Width="80" Margin="7,0,16,0" SelectionChanged="Option_Changed"/>
+                <RadioButton x:Name="HighPreset" GroupName="Band" Style="{StaticResource SegmentedRadio}" Content="中高频 · 5 ms" IsChecked="True" Padding="18,7" Margin="0,0,6,0" Click="Preset_Click"/>
+                <RadioButton x:Name="BassPreset" GroupName="Band" Style="{StaticResource SegmentedRadio}" Content="低频 · 40 ms" Padding="18,7" Margin="0,0,16,0" Click="Preset_Click"/>
+                <TextBlock Text="自选时间窗" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
+                <ComboBox x:Name="SpanCombo" Width="105" Margin="7,0,15,0" SelectionChanged="Span_Changed">
+                    <ComboBoxItem Content="跟随预设" Tag="0" IsSelected="True"/>
+                    <ComboBoxItem Content="5 ms" Tag="5"/>
+                    <ComboBoxItem Content="10 ms" Tag="10"/>
+                    <ComboBoxItem Content="25 ms" Tag="25"/>
+                    <ComboBoxItem Content="50 ms" Tag="50"/>
+                </ComboBox>
+                <TextBlock x:Name="HeaderInfoText" FontSize="13" FontWeight="SemiBold" Foreground="#79E8D9" TextAlignment="Right" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+            <WrapPanel Margin="0,10,0,0">
+                <RadioButton x:Name="View3DRadio" GroupName="View" Style="{StaticResource SegmentedRadio}" Content="3D 瀑布图" IsChecked="True" Padding="10,4" Margin="0,0,4,0" Checked="View_Changed"/>
+                <RadioButton x:Name="View2DRadio" GroupName="View" Style="{StaticResource SegmentedRadio}" Content="2D 热力图" Padding="10,4" Margin="0,0,20,0" Checked="View_Changed"/>
+                <TextBlock Text="动态范围" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
+                <ComboBox x:Name="RangeCombo" Width="90" Margin="6,0,18,0" SelectionChanged="Option_Changed">
+                    <ComboBoxItem Content="40 dB" Tag="40" IsSelected="True"/>
+                    <ComboBoxItem Content="50 dB" Tag="50"/>
+                    <ComboBoxItem Content="60 dB" Tag="60"/>
+                </ComboBox>
+                <TextBlock Text="归一基准" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
+                <ComboBox x:Name="NormCombo" Width="144" Margin="6,0,10,0" SelectionChanged="Option_Changed">
+                    <ComboBoxItem Content="各频点峰值" Tag="perfreq" IsSelected="True"/>
+                    <ComboBoxItem Content="全局峰值" Tag="global"/>
+                </ComboBox>
+            </WrapPanel>
+        </StackPanel>
         <ScrollViewer Grid.Row="2" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
                 <Border Background="#070E18" BorderBrush="#2A4D6A" BorderThickness="1" CornerRadius="8" Padding="8">
                     <StackPanel>
                         <controls:DecayHeatmap x:Name="Heatmap" Height="420"/>
-                        <TextBlock x:Name="MethodInfoText" Text="" FontSize="10.5" Foreground="#7F95AD" Margin="6,5,6,1" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="MethodInfoText" Text="" FontSize="12" Foreground="#A8BED2" Margin="6,5,6,1" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
                 <Border Background="#0F2132" BorderBrush="#2A4D6A" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
@@ -64,7 +66,7 @@
             </StackPanel>
         </ScrollViewer>
         <DockPanel Grid.Row="3" Margin="0,10,0,0">
-            <Button x:Name="OpenWavButton" DockPanel.Dock="Left" Content="打开原始采集 WAV…" Padding="12,7" Click="OpenWavButton_Click"/>
+            <Button x:Name="OpenWavButton" DockPanel.Dock="Left" Content="定位原始采集 WAV" Padding="12,7" Click="OpenWavButton_Click"/>
             <Button x:Name="CloseButton" DockPanel.Dock="Right" Content="关闭" Padding="16,8" Click="CloseButton_Click"/>
             <TextBlock x:Name="StatusText" Margin="12,0" VerticalAlignment="Center" FontSize="11.5" Foreground="#8FA6BD" TextWrapping="Wrap"/>
         </DockPanel>

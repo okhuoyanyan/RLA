@@ -44,7 +44,7 @@ public sealed class RoomLayoutDiagram : FrameworkElement
     private readonly List<(int Index, Point Center)> _vertexHits = new();
     private readonly List<(int WallIndex, Point A, Point B, double LengthM)> _wallSegHits = new();
     private readonly List<(int WallIndex, Rect LabelRect, double LengthM)> _wallLabelHits = new();
-    private readonly List<Rect> _placedRefLabelRects = new();
+    private readonly List<Rect> _labelBounds = new();
     private Point _listenerPt;
     private double[,]? _cachedHeatmapRef;
     private System.Windows.Media.Imaging.WriteableBitmap? _heatmapBmp;
@@ -125,7 +125,11 @@ public sealed class RoomLayoutDiagram : FrameworkElement
 
         dc.DrawRoundedRectangle(bg, null, new Rect(0, 0, w, h), 8, 8);
 
-        double padL = 56, padR = 56, padT = 30, padB = 34;
+        _labelBounds.Clear();
+        var annotations = new List<(Point Anchor, Vector Direction, FormattedText Text)>();
+        // 预留完整的双行墙面标注和底部图例。小窗口仍保留足够的房间拖动区域。
+        double side = ShowReflections ? Math.Clamp((w - 160) / 2, 48, 98) : 56;
+        double padL = side, padR = side, padT = ShowReflections ? 54 : 30, padB = padT + 24;
         double availW = Math.Max(80, w - padL - padR);
         double availH = Math.Max(80, h - padT - padB);
         double roomW = Math.Max(2.0, _room.RoomWidthM);
@@ -196,7 +200,8 @@ public sealed class RoomLayoutDiagram : FrameworkElement
             if (RoomGeometryEngine.IsInsidePolygon(outProbe, _room.Polygon)) { nx = -nx; ny = -ny; }
 
             var lenTxt = Txt($"{edgeLen:0.00} m", 11.5, textSoft, dpi, true);
-            var labelPos = new Point(mx + nx * 16 - lenTxt.Width / 2, my + ny * 14 - lenTxt.Height / 2);
+            var labelPos = new Point(mx + nx * 30 - lenTxt.Width / 2, my + ny * 14 - lenTxt.Height / 2);
+            _labelBounds.Add(new Rect(labelPos.X-3,labelPos.Y-2,lenTxt.Width+6,lenTxt.Height+4));
             dc.DrawText(lenTxt, labelPos);
             _wallSegHits.Add((i, pa, pb, edgeLen));
             _wallLabelHits.Add((i, new Rect(labelPos.X - 6, labelPos.Y - 4, lenTxt.Width + 12, lenTxt.Height + 8), edgeLen));
@@ -217,6 +222,7 @@ public sealed class RoomLayoutDiagram : FrameworkElement
         {
             var vp = ToPx(_room.Polygon[i]);
             _vertexHits.Add((i, vp));
+            _labelBounds.Add(new Rect(vp.X-7,vp.Y-7,14,14));
             bool activeV = _dragKind == DragKind.Vertex && _dragVertexIdx == i || _hoverVertexIdx == i;
             var vFill = new SolidColorBrush(activeV ? cyan : Color.FromRgb(26, 48, 72)); vFill.Freeze();
             var vPen = new Pen(activeV ? Brushes.White : cyanBrush, activeV ? 2.0 : 1.2); vPen.Freeze();
@@ -250,9 +256,11 @@ public sealed class RoomLayoutDiagram : FrameworkElement
         var optPen = new Pen(new SolidColorBrush(Color.FromArgb(65, 111, 227, 161)), 1.0) { DashStyle = new DashStyle(new double[] { 6, 4 }, 0) };
         optPen.Freeze();
         dc.DrawLine(optPen, new Point(_originX + 10, optY), new Point(_originX + roomW * _scale - 10, optY));
-        var optTxt = Txt("黄金听音线（距后墙 38% / 距前 62%，避开正中驻波坑）", 11, new SolidColorBrush(Color.FromArgb(190, 111, 227, 161)), dpi, true);
-        dc.DrawText(optTxt, new Point(_originX + 14, optY - optTxt.Height - 1));
-        _placedRefLabelRects.Clear();
+        var optTxt = Txt("听音参考线 · 距后墙 38%", 10.5, new SolidColorBrush(Color.FromArgb(190, 111, 227, 161)), dpi, true);
+        double optLeft = Math.Clamp(_listenerPt.X - optTxt.Width / 2, 3, w - optTxt.Width - 3);
+        double optTop = optY - optTxt.Height - (Math.Abs(optY - _listenerPt.Y) < 24 ? 20 : 3);
+        dc.DrawText(optTxt, new Point(optLeft, optTop));
+        _labelBounds.Add(new Rect(optLeft, optTop, optTxt.Width, optTxt.Height));
 
         // 声学 X 光：基于实测 ETC 脉冲峰画真实声程椭圆轨迹（以音箱和麦克风为两焦点）
         if (ShowXRayEllipses && XRayReflections.Count > 0)
@@ -322,7 +330,7 @@ public sealed class RoomLayoutDiagram : FrameworkElement
                     var cPt = ToPx(new RoomVertex(r.HitX, r.HitY));
                     dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(130, 55, 214, 230)), new Pen(cyanBrush, 1.0), cPt, 5, 5);
                     var ct = Txt("顶·吸音云", 10.5, cyanBrush, dpi, true);
-                    dc.DrawText(ct, new Point(cPt.X - ct.Width / 2, cPt.Y + 6));
+                    annotations.Add((cPt, new Vector(0,1), ct));
                     continue;
                 }
                 if (r.WallIndex == -3)
@@ -336,10 +344,7 @@ public sealed class RoomLayoutDiagram : FrameworkElement
                         new Rect(gPt.X - 10, gPt.Y - 6, 20, 12), 3, 3);
                     string gTxtStr = r.WallLabel == "桌面" ? "桌面·吸音垫" : "地毯·吸音";
                     var gt = Txt(gTxtStr, 10.0, amberBrush, dpi, true);
-                    var gr = new Rect(gPt.X - gt.Width * 0.5 - 2, gPt.Y - gt.Height - 9, gt.Width + 4, gt.Height + 2);
-                    var gBg = new SolidColorBrush(Color.FromArgb(195, 10, 18, 30)); gBg.Freeze();
-                    dc.DrawRoundedRectangle(gBg, null, gr, 2, 2);
-                    dc.DrawText(gt, new Point(gr.X + 2, gr.Y + 1));
+                    annotations.Add((gPt, new Vector(0,-1), gt));
                     continue;
                 }
 
@@ -359,82 +364,51 @@ public sealed class RoomLayoutDiagram : FrameworkElement
 
                 var mFill = new SolidColorBrush(Color.FromArgb(isMainCh ? (byte)225 : (byte)165, rc.R, rc.G, rc.B)); mFill.Freeze();
                 var mPen = new Pen(Brushes.White, isMainCh ? 1.2 : 0.8); mPen.Freeze();
-                string chPrefix = isMainCh ? "" : $"{r.SourceChannelId}·";
+                string tag = isDiff ? "扩散" : "吸音";
                 if (isDiff)
                 {
                     double sz = isMainCh ? 13 : 10;
                     dc.DrawRectangle(mFill, mPen, new Rect(hitPx.X - sz * 0.5, hitPx.Y - sz * 0.5, sz, sz));
-                    string diffTxt = r.WallIndex == -2 ? "书架·扩散" : chPrefix + "扩散";
-                    var lt = Txt(diffTxt, isMainCh ? 11.5 : 10.5, goldBrush, dpi, true);
-                    var lr = new Rect(Math.Clamp(hitPx.X - lt.Width / 2, 2, w - lt.Width - 2) - 2, hitPx.Y + 8, lt.Width + 4, lt.Height + 1);
-                    var bgP = new SolidColorBrush(Color.FromArgb(205, 10, 18, 30)); bgP.Freeze();
-                    dc.DrawRoundedRectangle(bgP, null, lr, 2, 2);
-                    dc.DrawText(lt, new Point(lr.X + 2, lr.Y + 0.5));
                 }
-                else
+                else dc.DrawEllipse(mFill, mPen, hitPx, isMainCh ? 6 : 4.8, isMainCh ? 6 : 4.8);
+                _labelBounds.Add(new Rect(hitPx.X-8,hitPx.Y-8,16,16));
+                if (r.WallIndex < 0 || r.WallIndex >= _room.Polygon.Count)
                 {
-                    // 仅对左右侧墙标注内拗离轴抑制强度，不再覆盖前/后墙标签！
-                    string refTag = r.WallIndex == -2 ? $"{r.WallLabel}·吸音" : chPrefix + "吸音";
-                    bool isSideWall = r.WallLabel.Contains("左") || r.WallLabel.Contains("右");
-                    if (isMainCh && r.WallIndex >= 0 && isSideWall)
-                    {
-                        double fDeg = _room.EffectiveFacingAngleDeg(r.SourceChannelId, spkM, listenerM);
-                        double rayDeg = Math.Atan2(r.HitX - spkM.X, r.HitY - spkM.Y) * 180.0 / Math.PI;
-                        double offAxis = Math.Abs(rayDeg - fDeg);
-                        if (offAxis > 180) offAxis = 360 - offAxis;
-                        if (offAxis >= 55) refTag = "吸音(弱)";
-                        else if (offAxis <= 35) refTag = "吸音(强)";
-                    }
-                    dc.DrawEllipse(mFill, mPen, hitPx, isMainCh ? 6 : 4.8, isMainCh ? 6 : 4.8);
-                    var lt = Txt(refTag, isMainCh ? 11.2 : 10.2, greenBrush, dpi, true);
-                    double ox = hitPx.X < _listenerPt.X ? hitPx.X - lt.Width - 9 : hitPx.X + 9;
-                    var lr = new Rect(Math.Clamp(ox, 2, w - lt.Width - 2) - 2, hitPx.Y - lt.Height / 2 - 1, lt.Width + 4, lt.Height + 2);
-                    if (!_placedRefLabelRects.Any(pr => pr.IntersectsWith(lr)))
-                    {
-                        _placedRefLabelRects.Add(lr);
-                        var bgP = new SolidColorBrush(Color.FromArgb(205, 10, 18, 30)); bgP.Freeze();
-                        dc.DrawRoundedRectangle(bgP, null, lr, 2, 2);
-                        dc.DrawText(lt, new Point(lr.X + 2, lr.Y + 1));
-                    }
+                    annotations.Add((hitPx, new Vector(0,1), Txt($"{r.WallLabel}·{tag}",10.5,new SolidColorBrush(rc),dpi,true)));
+                    continue;
                 }
 
-                // 显示该吸音/扩散点到最近房间顶点的精确距离（放大字号+暗底衬托，清晰易读！）
-                if (r.WallIndex >= 0 && r.WallIndex < _room.Polygon.Count)
+                // 以实际命中的墙段为准。斜墙也沿墙度量，凹角房间不能按房间中线猜方位。
+                var a = _room.Polygon[r.WallIndex];
+                var b = _room.Polygon[(r.WallIndex+1) % _room.Polygon.Count];
+                var edge = new Vector(b.X-a.X, b.Y-a.Y);
+                if (edge.Length < 1e-6) continue;
+                double along = Math.Clamp(Vector.Multiply(new Vector(r.HitX-a.X,r.HitY-a.Y),edge) / edge.Length,0,edge.Length);
+                bool fromA = Math.Abs(along-edge.Length/2) < 1e-6
+                    ? (Math.Abs(edge.Y) > Math.Abs(edge.X) ? a.Y < b.Y : a.X < b.X)
+                    : along < edge.Length/2;
+                double distance = fromA ? along : edge.Length-along;
+                var start = fromA ? a : b;
+                var end = fromA ? b : a;
+                bool vertical = Math.Abs(edge.Y) > Math.Abs(edge.X);
+                string corner = vertical ? (start.Y < end.Y ? "前" : "后") : (start.X < end.X ? "左" : "右");
+                if (vertical && isMainCh && !isDiff)
                 {
-                    var va = _room.Polygon[r.WallIndex];
-                    var vb = _room.Polygon[(r.WallIndex + 1) % _room.Polygon.Count];
-                    double dA = Math.Sqrt(Math.Pow(r.HitX - va.X, 2) + Math.Pow(r.HitY - va.Y, 2));
-                    double dB = Math.Sqrt(Math.Pow(r.HitX - vb.X, 2) + Math.Pow(r.HitY - vb.Y, 2));
-                    bool nearA = dA <= dB;
-                    var nearV = nearA ? va : vb;
-                    double dCorner = nearA ? dA : dB;
-                    var vPx = ToPx(nearV);
-                    var dimPen = new Pen(new SolidColorBrush(Color.FromArgb(isMainCh ? (byte)165 : (byte)100, rc.R, rc.G, rc.B)), 1.1)
-                    {
-                        DashStyle = new DashStyle(new double[] { 2, 2 }, 0)
-                    };
-                    dimPen.Freeze();
-                    bool isVert = Math.Abs(vb.X - va.X) < Math.Abs(vb.Y - va.Y);
-                    double offX = isVert ? (nearV.X < _room.RoomWidthM * 0.5 ? -8 : 8) : 0;
-                    double offY = isVert ? 0 : (nearV.Y < _room.RoomLengthM * 0.5 ? -8 : 8);
-                    dc.DrawLine(dimPen, new Point(vPx.X + offX, vPx.Y + offY), new Point(hitPx.X + offX, hitPx.Y + offY));
-                    string cornerLbl = nearV.Y < _room.RoomLengthM * 0.45 ? $"距前角 {dCorner:0.00}m" : nearV.Y > _room.RoomLengthM * 0.55 ? $"距后角 {dCorner:0.00}m" : $"距角 {dCorner:0.00}m";
-                    var ct = Txt(cornerLbl, 10.5, new SolidColorBrush(rc), dpi, true);
-                    double tx = isVert
-                        ? (nearV.X < _room.RoomWidthM * 0.5 ? hitPx.X - ct.Width - 9 : hitPx.X + 9)
-                        : hitPx.X - ct.Width * 0.5;
-                    double ty = isVert
-                        ? hitPx.Y + 9
-                        : (nearV.Y < _room.RoomLengthM * 0.5 ? hitPx.Y - ct.Height - 10 : hitPx.Y + 25);
-                    var cr = new Rect(Math.Clamp(tx, 2, w - ct.Width - 4) - 2, Math.Clamp(ty, 2, h - ct.Height - 4) - 1, ct.Width + 4, ct.Height + 2);
-                    if (!_placedRefLabelRects.Any(pr => pr.IntersectsWith(cr)))
-                    {
-                        _placedRefLabelRects.Add(cr);
-                        var bgC = new SolidColorBrush(Color.FromArgb(205, 10, 18, 30)); bgC.Freeze();
-                        dc.DrawRoundedRectangle(bgC, null, cr, 2, 2);
-                        dc.DrawText(ct, new Point(cr.X + 2, cr.Y + 1));
-                    }
+                    double facing = _room.EffectiveFacingAngleDeg(r.SourceChannelId, spkM, listenerM);
+                    double ray = Math.Atan2(r.HitX-spkM.X,r.HitY-spkM.Y) * 180 / Math.PI;
+                    double angle = Math.Abs(Math.IEEERemainder(ray-facing,360));
+                    if (angle >= 55) tag += "(弱)";
+                    else if (angle <= 35) tag += "(强)";
                 }
+                var normal = new Vector(-edge.Y,edge.X);
+                normal.Normalize();
+                if (RoomGeometryEngine.IsInsidePolygon(new RoomVertex((a.X+b.X)/2+normal.X*0.01,(a.Y+b.Y)/2+normal.Y*0.01),_room.Polygon))
+                    normal = -normal;
+                var dimPen = new Pen(new SolidColorBrush(Color.FromArgb(128,rc.R,rc.G,rc.B)),1) { DashStyle = DashStyles.Dot };
+                dc.DrawLine(dimPen,ToPx(start)+normal*6,hitPx+normal*6);
+                string prefix = ReflectionGroupFilter == "ALL" || !isMainCh ? r.SourceChannelId + " · " : "";
+                var label = Txt($"{prefix}{tag}\n距{corner}角 {distance:0.00}m",10.5,new SolidColorBrush(rc),dpi,true);
+                annotations.Add((hitPx,normal,label));
             }
         }
 
@@ -444,8 +418,14 @@ public sealed class RoomLayoutDiagram : FrameworkElement
         var sofaPen = new Pen(listHi ? Brushes.White : cyanBrush, listHi ? 2.0 : 1.3); sofaPen.Freeze();
         dc.DrawRoundedRectangle(sofaFill, sofaPen, new Rect(_listenerPt.X - 28, _listenerPt.Y - 10, 56, 22), 6, 6);
         dc.DrawEllipse(cyanBrush, new Pen(Brushes.White, 1.2), _listenerPt, 5, 5);
-        var micLbl = Txt($"皇帝位 (距前 {listenerM.Y:0.00}m · 耳高 {_room.ListenerEarHeightM * 100:0}cm)", 11.5, cyanBrush, dpi, true);
-        dc.DrawText(micLbl, new Point(_listenerPt.X - micLbl.Width / 2, _listenerPt.Y + 15));
+        var micLbl = Txt(roomW * _scale >= 270
+            ? $"皇帝位 (距前 {listenerM.Y:0.00}m · 耳高 {_room.ListenerEarHeightM * 100:0}cm)"
+            : roomW * _scale < 205 ? $"距前 {listenerM.Y:0.00}m\n耳高 {_room.ListenerEarHeightM * 100:0}cm"
+            : $"距前 {listenerM.Y:0.00}m · 耳高 {_room.ListenerEarHeightM * 100:0}cm", 11.5, cyanBrush, dpi, true);
+        var micPos = new Point(Math.Clamp(_listenerPt.X-micLbl.Width/2,3,Math.Max(3,w-micLbl.Width-3)),_listenerPt.Y+15);
+        dc.DrawText(micLbl, micPos);
+        _labelBounds.Add(new Rect(micPos.X,micPos.Y,micLbl.Width,micLbl.Height));
+        _labelBounds.Add(new Rect(_listenerPt.X-28,_listenerPt.Y-10,56,22));
 
         // 绘制家具 / 器材架 / 茶几障碍物（支持拖拽移动与遮挡红框标亮）
         var sim = RoomGeometryEngine.SimulatePlacement(_room, _layout);
@@ -551,17 +531,16 @@ public sealed class RoomLayoutDiagram : FrameworkElement
                     if (isFrontWall)
                     {
                         double baffleCm = (wl.DistanceM + depthM * 0.5) * 100.0;
-                        distText = isHover ? $"中心{wl.DistanceM * 100:0} / 前面{baffleCm:0} / 后背{netCm:0}cm" : $"中心{wl.DistanceM * 100:0} / 前面{baffleCm:0}cm";
+                        string sep = w < 490 ? "\n" : " / ";
+                        distText = $"中心{wl.DistanceM * 100:0}{sep}前面{baffleCm:0}" + (isHover ? $"{sep}后背{netCm:0}" : "") + "cm";
                     }
                     else
                     {
                         distText = $"{wl.DistanceM * 100:0}cm";
                     }
                     var wt = Txt(distText, 11, wBrush, dpi, true);
-                    var labelRect = new Rect((spkPt.X + wPt.X) * 0.5 - wt.Width / 2 - 3, (spkPt.Y + wPt.Y) * 0.5 - wt.Height / 2 - 1, wt.Width + 6, wt.Height + 2);
-                    var pillBg = new SolidColorBrush(Color.FromArgb(205, 10, 18, 30)); pillBg.Freeze();
-                    dc.DrawRoundedRectangle(pillBg, null, labelRect, 3, 3);
-                    dc.DrawText(wt, new Point(labelRect.X + 3, labelRect.Y + 1));
+                    var center = new Point((spkPt.X+wPt.X)/2,(spkPt.Y+wPt.Y)/2);
+                    annotations.Add((center,new Vector(),wt));
                 }
             }
 
@@ -638,9 +617,67 @@ public sealed class RoomLayoutDiagram : FrameworkElement
             _speakerHits.Add((ch, spkPt, Math.Max(bw, bd) * 0.6 + 6));
         }
 
-        // 左下角简明图例与操作提示（明确解释 绿=吸音 / 黄=扩散 / 青=顶吸音！）
-        var legend = Txt("● 绿=吸音(近墙消回声)  ■ 黄=扩散(距后墙≥1.8m打散)  ● 青=顶吸音   ·   双击墙长改尺寸  ·  右键改角度/加节点", 11.2, textSoft, dpi);
-        dc.DrawText(legend, new Point(10, h - 22));
+        foreach (var (channel,point,radius) in _speakerHits)
+        {
+            double size = channel.IsSubwoofer ? Math.Max(radius,(_room.SubwooferSizeInches*3+10)*_scale/200) : radius;
+            _labelBounds.Add(new Rect(point.X-size,point.Y-size,2*size,2*size));
+        }
+        foreach (var item in _obstacleHits) _labelBounds.Add(item.Bounds);
+        DrawAnnotations(dc,annotations,w,h);
+        var legend = Txt(w >= 520 ? "● 绿 吸音    ■ 黄 扩散    ● 青 顶吸音     ·     双击墙长改尺寸    ·    右键改角度或加节点"
+            : w >= 330 ? "● 绿 吸音    ■ 黄 扩散    ● 青 顶吸音    ·    双击墙长改尺寸" : "● 绿 吸音   ■ 黄 扩散   ● 青 顶吸音",10.5,textSoft,dpi);
+        dc.DrawText(legend,new Point((w-legend.Width)/2,h-20));
+    }
+
+    private void DrawAnnotations(DrawingContext dc, List<(Point Anchor,Vector Direction,FormattedText Text)> labels, double width, double height)
+    {
+        var placed = new List<(Rect Box,FormattedText Text)>();
+        var fill = new SolidColorBrush(Color.FromRgb(10,18,30));
+        // 先安排墙面，再安排室内读数。始终以完整标签为单位，不单独丢弃距离行。
+        foreach (var (anchor,dir,text) in labels.OrderByDescending(x => x.Direction.LengthSquared > 0 && x.Text.Text.Contains('\n')))
+        {
+            double w = Math.Ceiling(text.Width)+8, h = Math.Ceiling(text.Height)+3;
+            double distance = dir.LengthSquared == 0 ? 0 : 10 + Math.Abs(dir.X)*w/2 + Math.Abs(dir.Y)*h/2;
+            var target = anchor + distance*dir;
+            var best = Rect.Empty;
+            double min = double.PositiveInfinity;
+            void Try(double x,double y)
+            {
+                var box = new Rect(Math.Clamp(x-w/2,3,Math.Max(3,width-w-3)),Math.Clamp(y-h/2,3,Math.Max(3,height-h-24)),w,h);
+                double dx = box.X+w/2-target.X, dy = box.Y+h/2-target.Y;
+                double cost = dx*dx+dy*dy+6*Math.Pow(dx*dir.X+dy*dir.Y,2);
+                if (cost >= min) return;
+                foreach (var existing in _labelBounds)
+                {
+                    var shared = Rect.Intersect(box,existing);
+                    if (!shared.IsEmpty) cost += 1e6 + shared.Width*shared.Height*100;
+                    if (cost >= min) return;
+                }
+                best = box;
+                min = cost;
+            }
+            Try(target.X,target.Y);
+            for (int i=1; i<=Math.Max(width,height)/6 && min >= (6*i)*(6*i); i++)
+            {
+                for (int j=-i; j<=i; j++)
+                {
+                    Try(target.X+6*j,target.Y-6*i);
+                    Try(target.X+6*j,target.Y+6*i);
+                    Try(target.X-6*i,target.Y+6*j);
+                    Try(target.X+6*i,target.Y+6*j);
+                }
+            }
+            _labelBounds.Add(Rect.Inflate(best,2,2));
+            var endpoint = new Point(Math.Clamp(anchor.X,best.Left,best.Right),Math.Clamp(anchor.Y,best.Top,best.Bottom));
+            if ((endpoint-anchor).Length > 4)
+                dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(165,152,183,206)),1),anchor,endpoint);
+            placed.Add((best,text));
+        }
+        foreach (var (box,text) in placed)
+        {
+            dc.DrawRoundedRectangle(fill,null,box,3,3);
+            dc.DrawText(text,new Point(box.X+4,box.Y+1));
+        }
     }
 
     private FormattedText Txt(string text, double size, Brush brush, double dpi, bool bold = false) =>

@@ -31,7 +31,7 @@
                             <MenuItem Header="复制到 C" Tag="0->2" Click="AbcdCopy_Click"/>
                             <MenuItem Header="复制到 D" Tag="0->3" Click="AbcdCopy_Click"/>
                             <Separator/>
-                            <MenuItem Header="清空该槽" Tag="0" Click="AbcdClear_Click"/>
+                            <MenuItem Header="恢复原声" Tag="0" Click="AbcdClear_Click"/>
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
@@ -43,7 +43,7 @@
                             <MenuItem Header="复制到 C" Tag="1->2" Click="AbcdCopy_Click"/>
                             <MenuItem Header="复制到 D" Tag="1->3" Click="AbcdCopy_Click"/>
                             <Separator/>
-                            <MenuItem Header="清空该槽" Tag="1" Click="AbcdClear_Click"/>
+                            <MenuItem Header="恢复原声" Tag="1" Click="AbcdClear_Click"/>
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
@@ -55,7 +55,7 @@
                             <MenuItem Header="复制到 B" Tag="2->1" Click="AbcdCopy_Click"/>
                             <MenuItem Header="复制到 D" Tag="2->3" Click="AbcdCopy_Click"/>
                             <Separator/>
-                            <MenuItem Header="清空该槽" Tag="2" Click="AbcdClear_Click"/>
+                            <MenuItem Header="恢复原声" Tag="2" Click="AbcdClear_Click"/>
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
@@ -67,7 +67,7 @@
                             <MenuItem Header="复制到 B" Tag="3->1" Click="AbcdCopy_Click"/>
                             <MenuItem Header="复制到 C" Tag="3->2" Click="AbcdCopy_Click"/>
                             <Separator/>
-                            <MenuItem Header="清空该槽" Tag="3" Click="AbcdClear_Click"/>
+                            <MenuItem Header="恢复原声" Tag="3" Click="AbcdClear_Click"/>
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
@@ -103,14 +103,16 @@
                         <Button.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="新建音响工程" Click="NewSpeakerProject_Click"/>
-                                <MenuItem Header="保存工程到文件… (.rlaroom)" Click="SaveSpeakerProject_Click"/>
+                                <MenuItem Header="切换测量组" SubmenuOpened="RoomHistory_Open"><MenuItem Header="历史测量"/></MenuItem>
+                                <MenuItem Header="保存音响项目" Click="SaveSpeakerProject_Click"/>
+                                <MenuItem Header="另存副本…" Tag="copy" Click="SaveSpeakerProject_Click"/>
                                 <MenuItem Header="导入工程文件… (.rlaroom)" Click="LoadSpeakerProject_Click"/>
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
                     <Border Width="1" Height="18" Background="#24384E" Margin="10,0"/>
                     <RadioButton x:Name="TabPlacementRadio" Style="{StaticResource TabPillRadio}" Content="① 房间摆位" IsChecked="True" Margin="0,0,4,0" Checked="MainTab_Changed"/>
-                    <RadioButton x:Name="TabXRayRadio" Style="{StaticResource TabPillRadio}" Content="② 体检与X光" Margin="0,0,4,0" Checked="MainTab_Changed"/>
+                    <RadioButton x:Name="TabXRayRadio" Style="{StaticResource TabPillRadio}" Content="② 测量与分析" Margin="0,0,4,0" Checked="MainTab_Changed"/>
                     <RadioButton x:Name="TabToneRadio" Style="{StaticResource TabPillRadio}" Content="③ 听感与快扫" Checked="MainTab_Changed"/>
                 </StackPanel>
 
@@ -321,7 +323,7 @@
                     </Border>
 
                     <!-- 5. 底部唯一明确主行动按钮 -->
-                    <Button x:Name="GoToXRayBtn" Grid.Row="4" Style="{StaticResource PrimaryButton}" Content="摆位已确认 → 进入体检与 X 光扫描" MinHeight="40" Padding="14,8" FontSize="13" Click="GoToXRayTab_Click"/>
+                    <Button x:Name="GoToXRayBtn" Grid.Row="4" Style="{StaticResource PrimaryButton}" Content="摆位已确认 → 进入测量与分析" MinHeight="40" Padding="14,8" FontSize="13" Click="GoToXRayTab_Click"/>
                 </Grid>
             </Border>
         </Grid>
@@ -341,26 +343,60 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="0" Margin="4,2,4,6">
-                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                            <RadioButton x:Name="XRayMapRadio" Style="{StaticResource TabPillRadio}" Content="房间 X 光回声图" IsChecked="True" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
-                            <RadioButton x:Name="XRayEtcRadio" Style="{StaticResource TabPillRadio}" Content="ETC 反射脉冲" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
+                    <StackPanel Grid.Row="0" Margin="4,2,4,6">
+                        <WrapPanel x:Name="ChartModes">
+                            <RadioButton x:Name="XRayGuideRadio" Style="{StaticResource TabPillRadio}" Content="3D 测量" IsChecked="True" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
+                            <RadioButton x:Name="XRayMapRadio" Style="{StaticResource TabPillRadio}" Content="回声图" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
+                            <RadioButton x:Name="XRayEtcRadio" Style="{StaticResource TabPillRadio}" Content="反射脉冲" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
                             <RadioButton x:Name="XRayRt60Radio" Style="{StaticResource TabPillRadio}" Content="混响 T30" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
                             <RadioButton x:Name="XRayBassRadio" Style="{StaticResource TabPillRadio}" Content="低频拖尾" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
                             <RadioButton x:Name="XRayFrRadio" Style="{StaticResource TabPillRadio}" Content="频响对比" Checked="XRayChartMode_Changed"/>
-                        </StackPanel>
-                        <WrapPanel x:Name="XRayChannelPills" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    </DockPanel>
+                        </WrapPanel>
+                        <WrapPanel x:Name="ReadingBar" Visibility="Collapsed" Margin="0,5,0,2">
+                            <TextBlock Text="查看频响" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="ReadingCombo" Width="212" Height="28" FontSize="11.5" SelectionChanged="ReadingCombo_Changed"/>
+                        </WrapPanel>
+                        <WrapPanel x:Name="XRayChannelPills" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                    </StackPanel>
 
                     <Border Grid.Row="1" Background="#0A111D" BorderBrush="#1F334E" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
                         <Grid>
+                            <Grid x:Name="GuidePanel">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <StackPanel Background="#102036">
+                                    <DockPanel Margin="14,10,12,6">
+                                        <WrapPanel DockPanel.Dock="Right">
+                                            <Button Content="全景" Tag="0" Style="{StaticResource SmallButton}" Click="GuideShot_Click"/>
+                                            <Button Content="麦克风特写" Tag="1" Margin="4,0" Style="{StaticResource SmallButton}" Click="GuideShot_Click"/>
+                                            <Button Content="俯视" Tag="2" Style="{StaticResource SmallButton}" Click="GuideShot_Click"/>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="GuideTitle" VerticalAlignment="Center" FontSize="14" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="GuideAction" TextWrapping="Wrap" FontSize="12" Margin="14,0,14,10"/>
+                                    <ProgressBar x:Name="GuideProgress" Height="3" Background="#21364C" Foreground="{StaticResource AccentBrush}" BorderThickness="0"/>
+                                </StackPanel>
+                                <controls:Room3DPreview x:Name="Guide3D" Grid.Row="1"/>
+                                <DockPanel Grid.Row="2" Background="#102036">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,9,12,9">
+                                        <Button x:Name="GuidePrev" Content="上一步" Style="{StaticResource SmallButton}" Click="GuidePrev_Click" Margin="0,0,5,0"/>
+                                        <Button x:Name="GuideNext" Content="下一步" Style="{StaticResource SmallButton}" Click="GuideNext_Click"/>
+                                        <Button x:Name="ConfirmPointButton" Content="已摆好，继续" Style="{StaticResource PrimaryButton}" Padding="10,3" FontSize="12" Margin="0,0,5,0" Click="ConfirmPoint_Click" Visibility="Collapsed"/>
+                                        <Button x:Name="GuideStop" Content="停止测量" Style="{StaticResource SmallButton}" Click="StopMeasure_Click" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="GuideFooter" VerticalAlignment="Center" Margin="14,6,0,6" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" FontSize="11.5"/>
+                                </DockPanel>
+                            </Grid>
                             <controls:RoomLayoutDiagram x:Name="XRayRoomDiagram"/>
                             <controls:AcousticDecayChart x:Name="DecayChart" Visibility="Collapsed"/>
-                            <controls:FrequencyChart x:Name="SpeakerChart" AllowHandleDrag="False" Visibility="Collapsed" EmptyText="点击右侧「一键全自动扫频与 X 光体检」获取真实房间频响"/>
+                            <controls:FrequencyChart x:Name="SpeakerChart" AllowHandleDrag="False" Visibility="Collapsed" EmptyText="点击右侧「开始全自动扫频（会发声）」获取真实房间频响"/>
                         </Grid>
                     </Border>
 
-                    <Border Grid.Row="2" Background="#0E1B2B" BorderBrush="#233852" BorderThickness="1" CornerRadius="8" Padding="12,7" Margin="0,8,0,0">
+                    <Border x:Name="ChartFooter" Grid.Row="2" Background="#0E1B2B" BorderBrush="#233852" BorderThickness="1" CornerRadius="8" Padding="12,7" Margin="0,8,0,0">
                         <TextBlock x:Name="TimeDomainHeadlineText" Text="尚未扫描：完成一次扫频即可解锁 ETC 早期反射雷达、低频拖尾与过吸音检测。" FontSize="11.5" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
                     </Border>
                 </Grid>
@@ -373,8 +409,26 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,6">
                                     <Button DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="硬件设置" Padding="8,2" MinHeight="22" Click="OpenHardwareSettings_Click"/>
-                                    <TextBlock Text="1. 全自动扫描" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock Text="1. 选择测点与扫频" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </DockPanel>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,4,0">
+                                        <TextBlock Text="测量范围" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="MicPlanCombo" Height="29" FontSize="11.5" SelectionChanged="MicPlanCombo_Changed">
+                                            <ComboBoxItem Tag="Single" Content="单点 · 主听位"/>
+                                            <ComboBoxItem Tag="Listening5" Content="听音区 · 5 点"/>
+                                            <ComboBoxItem Tag="Listening9" Content="听音区 · 9 点"/>
+                                            <ComboBoxItem Tag="Listening25" Content="听音区 · 25 点"/>
+                                            <ComboBoxItem Tag="Corners5" Content="主听位 + 四角"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                        <TextBlock x:Name="PointPickerLabel" Text="静音查看测点" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="MicPointCombo" Height="29" FontSize="11.5" MaxDropDownHeight="240" SelectionChanged="MicPointCombo_Changed"/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock x:Name="PlanExplanation" TextWrapping="Wrap" Foreground="{StaticResource TextSecondary}" FontSize="11.5" Margin="0,0,0,9"/>
                                 <DockPanel Margin="0,0,0,2">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="离场倒计时" FontSize="10.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="0,0,4,0"/>
@@ -385,49 +439,16 @@
                                             <ComboBoxItem Tag="10" Content="10秒"/>
                                         </ComboBox>
                                     </StackPanel>
-                                    <CheckBox x:Name="TimingRefCheck" Content="时间基准 (对齐延时)" IsChecked="True" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                                    <CheckBox x:Name="TimingRefCheck" Content="左前箱定位音" IsChecked="True" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <Button x:Name="AutoMeasureAllBtn" Style="{StaticResource PrimaryButton}" Content="一键全自动扫频与 X 光体检" MinHeight="38" Padding="14,7" Margin="0,8,0,0" FontSize="12.5" Click="AutoMeasureAll_Click"/>
+                                <Button x:Name="AutoMeasureAllBtn" Style="{StaticResource PrimaryButton}" Content="开始全自动扫频（会发声）" MinHeight="38" Padding="14,7" Margin="0,8,0,0" FontSize="12.5" Click="AutoMeasureAll_Click"/>
                                 <Grid Margin="0,6,0,0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <Button Grid.Column="0" Style="{StaticResource PanelGhostButton}" Content="5 秒复测低音炮" MinHeight="28" FontSize="11.5" Margin="0,0,3,0" Click="QuickSubRetestButton_Click"/>
+                                    <Button Grid.Column="0" Style="{StaticResource PanelGhostButton}" Content="复测低音炮" MinHeight="28" FontSize="11.5" Margin="0,0,3,0" Click="QuickSubRetestButton_Click"/>
                                     <Button Grid.Column="1" Style="{StaticResource PanelGhostButton}" Content="停止测量" MinHeight="28" FontSize="11.5" Margin="3,0,0,0" Click="StopMeasure_Click"/>
                                 </Grid>
-                                <TextBlock x:Name="ScanProgressText" Text="扫描前请按下方图示架好测量麦克风。" FontSize="11" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-
-                                <!-- 测量麦克风摆位与朝向图文说明（小白一看就会！） -->
-                                <Border Background="#0B1524" BorderBrush="#1F334E" BorderThickness="1" CornerRadius="7" Padding="9,8" Margin="0,8,0,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="96"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <!-- 矢量侧视示意图：沙发 + 人耳高度虚线 + 脚架 + 垂直朝天 90° 麦头 -->
-                                        <Canvas Grid.Column="0" Width="88" Height="74" VerticalAlignment="Center">
-                                            <!-- 地面 -->
-                                            <Line X1="4" Y1="68" X2="84" Y2="68" Stroke="#355070" StrokeThickness="1.2"/>
-                                            <!-- 沙发侧影 -->
-                                            <Rectangle Canvas.Left="10" Canvas.Top="44" Width="28" Height="24" RadiusX="3" RadiusY="3" Fill="#1D334D" Stroke="#4C749E" StrokeThickness="1"/>
-                                            <Rectangle Canvas.Left="8" Canvas.Top="28" Width="8" Height="24" RadiusX="2" RadiusY="2" Fill="#24405F" Stroke="#4C749E" StrokeThickness="1"/>
-                                            <!-- 人耳高度水平虚线 -->
-                                            <Line X1="20" Y1="24" X2="82" Y2="24" Stroke="#37D6E6" StrokeThickness="1" StrokeDashArray="3,2"/>
-                                            <Ellipse Canvas.Left="22" Canvas.Top="21" Width="6" Height="6" Fill="#F4C75A"/>
-                                            <!-- 三脚架 + 麦体垂直 90° 朝天 -->
-                                            <Line X1="58" Y1="46" X2="46" Y2="68" Stroke="#7E9AB8" StrokeThickness="1.2"/>
-                                            <Line X1="58" Y1="46" X2="70" Y2="68" Stroke="#7E9AB8" StrokeThickness="1.2"/>
-                                            <Line X1="58" Y1="28" X2="58" Y2="68" Stroke="#A8BBD4" StrokeThickness="1.6"/>
-                                            <Rectangle Canvas.Left="55" Canvas.Top="14" Width="6" Height="16" RadiusX="2" RadiusY="2" Fill="#37D6E6"/>
-                                            <!-- 向上指向箭头 -->
-                                            <Polygon Points="58,4 53,12 63,12" Fill="#6FE3A1"/>
-                                            <TextBlock Canvas.Left="65" Canvas.Top="5" Text="90°" FontSize="9.5" FontWeight="Bold" Foreground="#6FE3A1"/>
-                                            <TextBlock Canvas.Left="2" Canvas.Top="10" Text="耳高" FontSize="8.5" Foreground="#F4C75A"/>
-                                        </Canvas>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="6,0,0,0">
-                                            <TextBlock Text="测量麦克风摆位与方向" FontSize="11.2" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,3"/>
-                                            <TextBlock x:Name="MicHeightGuideText" Text="· 位置：皇帝位靠背前 5–10 cm，正对主箱中点&#x0a;· 高度：与坐姿人耳齐平（约 102 cm）&#x0a;· 方向：垂直朝天 90°（配套 90° 校准文件）&#x0a;· 测前请人离开麦旁，保持室内安静" FontSize="10.2" Foreground="{StaticResource TextSecondary}" LineHeight="15.5"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
+                                <TextBlock x:Name="ScanProgressText" Text="先在 3D 测量中静音预演，确认摆位后再开始扫频。" FontSize="11.5" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                <TextBlock x:Name="MicHeightGuideText" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource TextSecondary}" Margin="0,6,0,0"/>
                             </StackPanel>
                         </Border>
 
@@ -447,7 +468,7 @@
 
                         <Border Style="{StaticResource SoftCardBorder}">
                             <StackPanel>
-                                <TextBlock Text="3. 回声 X 光发现（点击定位）" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <TextBlock Text="3. 回声来源（点击定位）" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
                                 <StackPanel x:Name="ReflectionsListPanel"/>
                             </StackPanel>
                         </Border>
@@ -476,7 +497,8 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <DockPanel Grid.Row="0" Margin="2,0,2,8">
-                            <TextBlock Text="主观听感叠加预览（不强贴标准曲线）" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Button x:Name="RoomTargetButton" Style="{StaticResource SmallButton}" Click="RoomTarget_Click" MaxWidth="240"/>
+                            <Button Style="{StaticResource SmallButton}" Click="RoomReset_Click" Content="恢复原声" Margin="6,0"/>
                             <TextBlock x:Name="ToneSummaryText" DockPanel.Dock="Right" Text="当前：中性" FontSize="11.5" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
                         <Border Grid.Row="1" Background="#0A111D" BorderBrush="#1F334E" BorderThickness="1" CornerRadius="8" Padding="4">
@@ -494,10 +516,10 @@
 
                         <StackPanel Grid.Column="0" Margin="0,0,14,0">
                             <DockPanel Margin="0,0,0,6">
-                                <TextBlock Text="5 秒日常房间快扫" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="日常房间快扫" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="快扫今日变化" MinHeight="29" Padding="12,3" FontSize="12" Click="QuickDailyScan_Click"/>
                             </DockPanel>
-                            <TextBlock x:Name="DailyDeltaHeadlineText" Text="箱子与皇帝位不变时，几秒即可识别拉窗帘、开关门或桌面新物体的声学变化。" FontSize="11.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="DailyDeltaHeadlineText" Text="在原听音位架好麦克风，快扫会播放测试音，复测左右主箱。" FontSize="11.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
                             <StackPanel x:Name="DailyDeltaCausesPanel" Margin="0,5,0,0"/>
                             <Button x:Name="ApplyDailyTrimBtn" Style="{StaticResource PanelGhostButton}" Content="按今日状态一键微调并同步虚拟声卡" MinHeight="29" Margin="0,8,0,0" FontSize="11.5" Visibility="Collapsed" Click="ApplyDailyTrim_Click"/>
                         </StackPanel>

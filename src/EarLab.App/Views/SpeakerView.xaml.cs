@@ -30,7 +30,7 @@ public partial class SpeakerView : UserControl
     private DetectedReflection? _selectedReflection;
     private readonly System.Windows.Threading.DispatcherTimer _dragCommitTimer;
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true, PropertyNameCaseInsensitive = true, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
 
     private static readonly Color[] ChannelColors =
     {
@@ -87,6 +87,7 @@ public partial class SpeakerView : UserControl
         BuildShapeButtons();
         BuildLayoutButtons();
         BuildToneGroupTabs();
+        SaveCurrentIntoActiveAbcdSlot();
         SyncAllFromSession();
     }
 
@@ -161,7 +162,8 @@ public partial class SpeakerView : UserControl
         string outName = _session.RenderDevices.FirstOrDefault(d => d.Id == S.OutputDeviceId)?.Name ?? "未选输出";
         string inName = _session.CaptureDevices.FirstOrDefault(d => d.Id == S.InputDeviceId)?.Name ?? "未选麦克风";
         DeviceLine.Text = $"{outName} → {inName}";
-        MicStateText.Text = "校准：" + _session.CalibrationStatus;
+        MicStateText.Text = "校准：" + S.MicrophoneStatus;
+        MicHeightGuideText.Text = $"耳高 {S.Room.ListenerEarHeightM * 100:0} cm  ·  麦头朝上 90°\n{S.MicrophoneStatus}";
     }
 
     private void SyncDimInputsFromRoom()
@@ -184,7 +186,7 @@ public partial class SpeakerView : UserControl
             UnitSizeSectionLabel.Text = hasSub ? "主单元 / 低音炮口径与支架高度（支持小数）" : "主单元口径与支架高度（支持小数）";
             CabinetEstimateText.Text = $"已按主单元 {S.Room.WooferSizeInches:0.##} 寸估算：宽{S.Room.SpeakerWidthCm:0}×高{S.Room.SpeakerHeightCm:0}×深{S.Room.SpeakerDepthCm:0}cm" + (hasSub ? $" · 炮 {S.Room.SubwooferSizeInches:0.##} 寸" : "") + "。";
             if (MicHeightGuideText != null)
-                MicHeightGuideText.Text = $"· 位置：皇帝位靠背前 5–10 cm，正对主箱中点\n· 高度：与坐姿人耳齐平（约 {S.Room.ListenerEarHeightM * 100:0} cm）\n· 方向：垂直朝天 90°（配套 90° 校准文件）\n· 测前请人离开麦旁，保持室内安静";
+                MicHeightGuideText.Text = $"耳高 {S.Room.ListenerEarHeightM * 100:0} cm  ·  麦头朝上 90°\n{S.MicrophoneStatus}";
         }
         finally { _syncing = false; }
     }
@@ -231,7 +233,7 @@ public partial class SpeakerView : UserControl
             });
             stack.Children.Add(new TextBlock
             {
-                Text = string.IsNullOrWhiteSpace(slot.Name) ? $"预设 {letters[i]}" : slot.Name,
+                Text = SpeakerLabel(slot, i),
                 FontSize = 10,
                 Foreground = active ? Brushes.White : (Brush)FindResource("TextMuted"),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -251,22 +253,108 @@ public partial class SpeakerView : UserControl
         slot.ToneSliderGains = new Dictionary<string, double>(S.ToneSliderGains, StringComparer.OrdinalIgnoreCase);
         slot.ChannelEqs = S.ChannelEqs.ToDictionary(k => k.Key, k => k.Value.Select(b => new EqBand { Type = b.Type, Enabled = b.Enabled, Frequency = b.Frequency, GainDb = b.GainDb, Q = b.Q }).ToList(), StringComparer.OrdinalIgnoreCase);
         slot.HasData = true;
+        _session.ActiveSpeakerBridgeSlot = S.ActiveAbcdIndex;
+        _session.SyncAudioEnginesEq();
+        RefreshAbcdButtons();
     }
 
     private void AbcdSlot_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button b || !int.TryParse(b.Tag?.ToString(), out int idx)) return;
-        SaveCurrentIntoActiveAbcdSlot();
-        S.ActiveAbcdIndex = Math.Clamp(idx, 0, 3);
-        var slot = S.AbcdSlots[S.ActiveAbcdIndex];
-        S.TargetId = string.IsNullOrEmpty(slot.TargetId) ? "harman_room" : slot.TargetId;
-        S.ToneSliderGains = new Dictionary<string, double>(slot.ToneSliderGains, StringComparer.OrdinalIgnoreCase);
-        if (slot.ChannelEqs.Count > 0)
-            S.ChannelEqs = slot.ChannelEqs.ToDictionary(k => k.Key, k => k.Value.ToList(), StringComparer.OrdinalIgnoreCase);
+        TrySwitchAbcdByShortcut(idx);
+    }
+
+    internal static string SpeakerLabel(SpeakerAbcdSlot slot, int index)
+    {
+        if (!string.IsNullOrEmpty(slot.Name) && slot.Name != EarLabSession.SlotLetter(index)) return slot.Name;
+        if (!string.IsNullOrEmpty(slot.TargetId))
+            return RoomTargetLibrary.All.FirstOrDefault(t => t.Id == slot.TargetId)?.Name ?? "曲线不可用";
+        return slot.ChannelEqs.Count > 0 || slot.ToneSliderGains.Values.Any(x => Math.Abs(x) >= .05) ? "手动调音" : "原声";
+    }
+
+    internal bool TrySwitchAbcdByShortcut(int index)
+    {
+        if (_busy || !_session.LoadSpeakerAbcdSlotToBridge(index)) return false;
         RefreshAbcdButtons();
         RefreshToneTab();
-        _session.SaveSpeakerSession();
-        SpeakerStatusText.Text = $"已切换至音响预设 {"ABCD"[S.ActiveAbcdIndex]} · {slot.Name}";
+        SpeakerStatusText.Text = _session.SaveError ?? $"正在听音响 {EarLabSession.SlotLetter(index)} · {SpeakerLabel(S.AbcdSlots[index], index)}";
+        return true;
+    }
+
+    private void InitializeSpeakerPresetsFromMeasurement()
+    {
+        _roomHistory.Remove(S);
+        S.AbcdSlots = new();
+        S.ActiveAbcdIndex = 0;
+        S.ProjectVersion = 3;
+        EnsureAbcdSlots();
+        foreach (var slot in S.AbcdSlots) slot.HasData = true;
+        _session.LoadSpeakerAbcdSlotToBridge(0);
+        RefreshAbcdButtons();
+        RefreshToneTab();
+    }
+
+    private sealed class RoomEdits
+    {
+        public List<SpeakerAbcdSlot> Undo { get; } = new();
+        public List<SpeakerAbcdSlot> Redo { get; } = new();
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SpeakerSessionData, RoomEdits[]> _roomHistory = new();
+    private RoomEdits Edits => _roomHistory.GetValue(S, _ => Enumerable.Range(0, 4).Select(_ => new RoomEdits()).ToArray())[S.ActiveAbcdIndex];
+
+    private SpeakerAbcdSlot CurrentRoomEdit() =>
+        JsonSerializer.Deserialize<SpeakerAbcdSlot>(JsonSerializer.Serialize(S.AbcdSlots[S.ActiveAbcdIndex], JsonOpts), JsonOpts)!;
+
+    private void RememberRoomEdit()
+    {
+        Edits.Undo.Add(CurrentRoomEdit());
+        if (Edits.Undo.Count > 30) Edits.Undo.RemoveAt(0);
+        Edits.Redo.Clear();
+    }
+
+    internal void UndoRoomEdit(bool redo)
+    {
+        if (_busy) return;
+        var from = redo ? Edits.Redo : Edits.Undo;
+        if (from.Count == 0) return;
+        (redo ? Edits.Undo : Edits.Redo).Add(CurrentRoomEdit());
+        S.AbcdSlots[S.ActiveAbcdIndex] = from[^1];
+        from.RemoveAt(from.Count - 1);
+        TrySwitchAbcdByShortcut(S.ActiveAbcdIndex);
+    }
+
+    private void RoomTarget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var menu = new ContextMenu { PlacementTarget = RoomTargetButton };
+        void Option(string text, string id)
+        {
+            var item = new MenuItem { Header = text, IsChecked = id == S.TargetId };
+            item.Click += (_, _) =>
+            {
+                if (_busy) return;
+                if (id != "" && S.Measurements.Count == 0) { SpeakerStatusText.Text = "请先测量房间。"; return; }
+                RememberRoomEdit();
+                S.TargetId = id;
+                RefitAllMeasuredChannels();
+                SaveCurrentIntoActiveAbcdSlot();
+                RefreshToneTab();
+                _session.SaveSpeakerSession();
+            };
+            menu.Items.Add(item);
+        }
+        Option("无 · 移除目标并保留手调", "");
+        foreach (var target in RoomTargetLibrary.All) Option(target.Name, target.Id);
+        menu.IsOpen = true;
+    }
+
+    private void RoomReset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        RememberRoomEdit();
+        S.AbcdSlots[S.ActiveAbcdIndex] = new SpeakerAbcdSlot { HasData = true };
+        TrySwitchAbcdByShortcut(S.ActiveAbcdIndex);
     }
 
     private void AbcdRename_Click(object sender, RoutedEventArgs e)
@@ -287,16 +375,20 @@ public partial class SpeakerView : UserControl
         if (sender is not MenuItem mi || mi.Tag?.ToString() is not string tag) return;
         var parts = tag.Split("->");
         if (parts.Length != 2 || !int.TryParse(parts[0], out int src) || !int.TryParse(parts[1], out int dst)) return;
+        if (_busy) return;
+        if ((S.AbcdSlots[dst].ChannelEqs.Count > 0 || S.AbcdSlots[dst].ToneSliderGains.Count > 0) &&
+            !RlaDialog.Confirm(Window.GetWindow(this), "覆盖方案", "确认替换该方案的调音？", "替换", "取消")) return;
         if (src == S.ActiveAbcdIndex) SaveCurrentIntoActiveAbcdSlot();
         var s = S.AbcdSlots[src];
         S.AbcdSlots[dst] = new SpeakerAbcdSlot
         {
-            Name = s.Name,
+            Name = s.Name == EarLabSession.SlotLetter(src) ? EarLabSession.SlotLetter(dst) : s.Name,
             TargetId = s.TargetId,
             ToneSliderGains = new Dictionary<string, double>(s.ToneSliderGains, StringComparer.OrdinalIgnoreCase),
             ChannelEqs = s.ChannelEqs.ToDictionary(k => k.Key, k => k.Value.Select(b => new EqBand { Type = b.Type, Enabled = b.Enabled, Frequency = b.Frequency, GainDb = b.GainDb, Q = b.Q }).ToList(), StringComparer.OrdinalIgnoreCase),
             HasData = true
         };
+        if (dst == S.ActiveAbcdIndex) TrySwitchAbcdByShortcut(dst);
         RefreshAbcdButtons();
         _session.SaveSpeakerSession();
         SpeakerStatusText.Text = $"已将预设 {"ABCD"[src]} 复制到 {"ABCD"[dst]}";
@@ -305,8 +397,10 @@ public partial class SpeakerView : UserControl
     private void AbcdClear_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem mi || !int.TryParse(mi.Tag?.ToString(), out int idx)) return;
-        S.AbcdSlots[idx] = new SpeakerAbcdSlot { Name = $"预设 {"ABCD"[idx]}" };
-        if (idx == S.ActiveAbcdIndex) { S.ToneSliderGains.Clear(); RefreshToneTab(); }
+        if (_busy) return;
+        if (idx == S.ActiveAbcdIndex) RememberRoomEdit();
+        S.AbcdSlots[idx] = new SpeakerAbcdSlot { HasData = true };
+        if (idx == S.ActiveAbcdIndex) TrySwitchAbcdByShortcut(idx);
         RefreshAbcdButtons();
         _session.SaveSpeakerSession();
     }
@@ -314,6 +408,8 @@ public partial class SpeakerView : UserControl
     // ==================== 统一硬件设置 & 项目文件 & 导出菜单 ====================
     private void OpenHardwareSettings_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy) return;
+        _testCts?.Cancel();
         var dlg = new HardwareSettingsWindow(_session, isSpeakerMode: true) { Owner = Window.GetWindow(this) };
         if (dlg.ShowDialog() == true)
         {
@@ -345,14 +441,9 @@ public partial class SpeakerView : UserControl
     private void NewSpeakerProject_Click(object sender, RoutedEventArgs e)
     {
         if (!RlaDialog.Confirm(Window.GetWindow(this), "新建音响工程", "确定新建空白音响工程？（未保存的当前工程将被重置）", "新建", "取消")) return;
-        S.ProjectName = "新客厅音响工程";
-        S.Room = new RoomConfig();
-        S.Measurements.Clear();
-        S.BaselineMeasurements.Clear();
-        S.ChannelEqs.Clear();
-        S.ToneSliderGains.Clear();
-        S.LastTreatmentComparison = null;
-        S.LastDailyDelta = null;
+        _session.ReplaceSpeakerProject(new SpeakerSessionData { ProjectName = "新客厅音响工程" });
+        EnsureDefaultDevices();
+        InitializeSpeakerPresetsFromMeasurement();
         _cachedHeatmap = null;
         EnsureAbcdSlots();
         RoomGeometryEngine.EnsureInitialized(S.Room, Layout);
@@ -361,9 +452,38 @@ public partial class SpeakerView : UserControl
         SpeakerStatusText.Text = "已创建新音响工程。";
     }
 
+    private void RoomHistory_Open(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem menu || !ReferenceEquals(e.OriginalSource, menu)) return;
+        menu.Items.Clear();
+        foreach (var group in S.PreviousGroups.AsEnumerable().Reverse())
+        {
+            var item = new MenuItem { Header = $"测量组 {S.PreviousGroups.IndexOf(group) + 1} · {group.ProjectName} · {group.Measurements.Count} 声道" };
+            item.Click += (_, _) =>
+            {
+                if (_busy) return;
+                _session.RestoreSpeakerGroup(group);
+                _cachedHeatmap = null;
+                OnActivated();
+            };
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "暂无历史测量", IsEnabled = false });
+    }
+
+    internal void SaveByShortcut() => SaveSpeakerProject_Click(this, new RoutedEventArgs());
+
     private void SaveSpeakerProject_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy) return;
         SaveCurrentIntoActiveAbcdSlot();
+        bool copy = (sender as MenuItem)?.Tag as string == "copy";
+        if (!copy && _session.SpeakerProjectPath != null)
+        {
+            _session.SaveSpeakerSession();
+            SpeakerStatusText.Text = _session.SaveError ?? "音响工程已保存";
+            return;
+        }
         var dlg = new SaveFileDialog
         {
             Title = "保存音响工程到文件",
@@ -373,7 +493,7 @@ public partial class SpeakerView : UserControl
         if (dlg.ShowDialog() != true) return;
         try
         {
-            File.WriteAllText(dlg.FileName, JsonSerializer.Serialize(S, JsonOpts), new UTF8Encoding(false));
+            _session.SaveSpeakerProjectTo(dlg.FileName, copy);
             SpeakerStatusText.Text = "工程已保存：" + Path.GetFileName(dlg.FileName);
             SpeakerStatusText.Foreground = (Brush)FindResource("GreenBrush");
         }
@@ -390,25 +510,12 @@ public partial class SpeakerView : UserControl
         if (dlg.ShowDialog() != true) return;
         try
         {
+            _session.FlushEdits();
             var loaded = JsonSerializer.Deserialize<SpeakerSessionData>(File.ReadAllText(dlg.FileName), JsonOpts);
             if (loaded == null) throw new InvalidDataException("文件内容无效。");
-            // Copy properties into live session object
-            S.ProjectName = loaded.ProjectName;
-            S.WorkMode = loaded.WorkMode;
-            S.ActiveAbcdIndex = loaded.ActiveAbcdIndex;
-            S.AbcdSlots = loaded.AbcdSlots;
-            S.Room = loaded.Room ?? new RoomConfig();
-            S.OutputDeviceId = loaded.OutputDeviceId;
-            S.InputDeviceId = loaded.InputDeviceId;
-            S.TargetId = loaded.TargetId;
-            S.Measurements = loaded.Measurements ?? new();
-            S.BaselineMeasurements = loaded.BaselineMeasurements ?? new();
-            S.BaselineLabel = loaded.BaselineLabel;
-            S.ChannelEqs = loaded.ChannelEqs ?? new();
-            S.ToneSliderGains = loaded.ToneSliderGains ?? new();
-            S.SceneSnapshots = loaded.SceneSnapshots ?? new();
-            S.LastTreatmentComparison = loaded.LastTreatmentComparison;
-            S.LastDailyDelta = loaded.LastDailyDelta;
+            _session.ReplaceSpeakerProject(loaded, dlg.FileName);
+            EnsureAbcdSlots();
+            SaveCurrentIntoActiveAbcdSlot();
             _cachedHeatmap = null;
             EnsureAbcdSlots();
             EnsureDefaultDevices();
@@ -577,7 +684,7 @@ public partial class SpeakerView : UserControl
 
         PlanOptimizerBox.Visibility = isPlan ? Visibility.Visible : Visibility.Collapsed;
         RoomTipsBox.Visibility = isPlan ? Visibility.Collapsed : Visibility.Visible;
-        GoToXRayBtn.Content = isPlan ? "查看实测体检与验收演示 →" : "摆位已确认 → 进入体检与 X 光扫描";
+        GoToXRayBtn.Content = isPlan ? "查看 3D 测量演示 →" : "摆位已确认 → 进入测量与分析";
 
         if (updateHeatmap)
         {
@@ -676,7 +783,13 @@ public partial class SpeakerView : UserControl
         TabXRayGrid.Visibility = TabXRayRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         TabToneGrid.Visibility = TabToneRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (TabPlacementRadio.IsChecked == true) RefreshPlacementVisuals();
-        else if (TabXRayRadio.IsChecked == true) RefreshXRayView();
+        else if (TabXRayRadio.IsChecked == true)
+        {
+            _testCts?.Cancel();
+            _pointIndex = _guideStep = 0;
+            XRayGuideRadio.IsChecked = true;
+            RefreshXRayView();
+        }
         else if (TabToneRadio.IsChecked == true) RefreshToneTab();
     }
 
@@ -857,6 +970,7 @@ public partial class SpeakerView : UserControl
 
     private async Task PlaySingleChannelTestAsync(SpeakerChannelSpec ch)
     {
+        if (_busy) return;
         if (string.IsNullOrEmpty(S.OutputDeviceId)) { SpeakerStatusText.Text = "请先在右上角「硬件设置」选择输出声卡。"; return; }
         _testCts?.Cancel(); _testCts?.Dispose();
         var cts = new CancellationTokenSource(); _testCts = cts;
@@ -899,9 +1013,16 @@ public partial class SpeakerView : UserControl
 
         bool showMap = XRayMapRadio.IsChecked == true;
         bool showFr = XRayFrRadio.IsChecked == true;
+        RefreshReadingPicker(showFr);
+        bool subRetest = XRayBassRadio.IsChecked == true && activeCh == _subCheck?.ChannelId;
+        if (subRetest) curM = _subCheck;
         XRayRoomDiagram.Visibility = showMap ? Visibility.Visible : Visibility.Collapsed;
         SpeakerChart.Visibility = showFr ? Visibility.Visible : Visibility.Collapsed;
-        DecayChart.Visibility = (!showMap && !showFr) ? Visibility.Visible : Visibility.Collapsed;
+        bool guide = XRayGuideRadio.IsChecked == true;
+        GuidePanel.Visibility = guide ? Visibility.Visible : Visibility.Collapsed;
+        ChartFooter.Visibility = XRayChannelPills.Visibility = guide ? Visibility.Collapsed : Visibility.Visible;
+        DecayChart.Visibility = (!guide && !showMap && !showFr) ? Visibility.Visible : Visibility.Collapsed;
+        if (guide && !_busy && TabXRayRadio.IsChecked == true) ShowPreview();
 
         var allRefs = S.Measurements.Values
             .Where(m => m.TimeDomain != null && (m.ChannelId == activeCh || activeCh == "ALL"))
@@ -926,19 +1047,25 @@ public partial class SpeakerView : UserControl
         {
             var series = new List<ChartSeries>();
             int idx = 0;
-            foreach (var kv in S.Measurements)
+            var readings = MultiResult && ReadingCombo.SelectedIndex > 0
+                ? S.PointReadings[ReadingCombo.SelectedIndex-1].Channels : S.Measurements;
+            foreach (var kv in readings)
             {
                 series.Add(new ChartSeries { Label = kv.Key, Points = kv.Value.SmoothCalibrated, Color = ChannelColors[idx % ChannelColors.Length], Thickness = 1.9 });
                 idx++;
             }
             if (baseM != null && baseM.SmoothCalibrated.Count > 0)
-                series.Add(new ChartSeries { Label = $"基准({activeCh})", Points = baseM.SmoothCalibrated, Color = Color.FromRgb(244, 199, 89), Dashed = true, Thickness = 1.4 });
+                series.Add(new ChartSeries { Label = $"主听位基准({activeCh})", Points = baseM.SmoothCalibrated, Color = Color.FromRgb(244, 199, 89), Dashed = true, Thickness = 1.4 });
             SpeakerChart.SetData(series);
         }
 
         TimeDomainHeadlineText.Text = curM?.TimeDomain != null
             ? $"[{curM.ChannelId}] {curM.TimeDomain.SummaryVerdict}"
             : "尚未扫描：完成一次扫频即可解锁 ETC 早期反射雷达、低频拖尾与过吸音检测。";
+        if (MultiResult)
+            TimeDomainHeadlineText.Text = showFr
+                ? $"{ReadingCombo.SelectedItem} · {(baseM == null ? "" : "虚线为主听位基准，")}回声及混响仅分析主听位。"
+                : (subRetest ? "本次主听位低音复测 · " : "主听位 · ") + TimeDomainHeadlineText.Text;
         TimeDomainHeadlineText.Foreground = curM?.TimeDomain?.IsOverDamped == true
             ? (Brush)FindResource("RedBrush") : (Brush)FindResource("TextSecondary");
 
@@ -997,128 +1124,23 @@ public partial class SpeakerView : UserControl
     private int SelectedCountdownSec() =>
         CountdownCombo.SelectedItem is ComboBoxItem ci && int.TryParse(ci.Tag?.ToString(), out int s) ? s : 5;
 
-    private async Task RunCountdownAsync(CancellationToken ct)
-    {
-        int sec = SelectedCountdownSec();
-        for (int i = sec; i >= 1; i--)
-        {
-            ScanProgressText.Text = $"倒计时 {i} 秒，请离开麦克风旁并保持安静…";
-            ScanProgressText.Foreground = (Brush)FindResource("GoldBrush");
-            AutoMeasureAllBtn.Content = $"准备扫频… {i}s（点「停止测量」取消）";
-            await Task.Delay(1000, ct);
-        }
-        ScanProgressText.Foreground = (Brush)FindResource("AccentBrush");
-        AutoMeasureAllBtn.Content = "正在扫频测量中…";
-    }
-
-    private async void AutoMeasureAll_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy || string.IsNullOrEmpty(S.OutputDeviceId) || string.IsNullOrEmpty(S.InputDeviceId)) return;
-        _busy = true;
-        _runCts?.Cancel(); _runCts = new CancellationTokenSource();
-        var ct = _runCts.Token;
-        try
-        {
-            await RunCountdownAsync(ct);
-            ScanProgressText.Text = "正在测房间底噪与安全音量…";
-            var lvl = await _measService.CheckRoomNoiseAndLevelAsync(S.OutputDeviceId, S.InputDeviceId, S.Room.SoundcardChannels, ct);
-            S.AmbientNoiseFloorDb = lvl.NoiseFloorDb; S.SafeAmplitude = lvl.SuggestedAmplitude; S.LevelChecked = lvl.Ok;
-            if (!lvl.Ok) { ScanProgressText.Text = lvl.Message; return; }
-
-            var list = Layout.Channels.ToList();
-            for (int i = 0; i < list.Count; i++)
-            {
-                var ch = list[i];
-                ScanProgressText.Text = $"正在扫频 {ch.Name} ({i + 1}/{list.Count})…";
-                S.Measurements[ch.Id] = await _measService.MeasureChannelAsync(
-                    S.OutputDeviceId, S.InputDeviceId, ch, S.Room.WiringMode, S.Room.SoundcardChannels,
-                    _session.Calibration, S.SafeAmplitude, TimingRefCheck.IsChecked == true, false, ct, S.Room);
-            }
-            RefitAllMeasuredChannels();
-            SaveCurrentIntoActiveAbcdSlot();
-            if (S.BaselineMeasurements.Count == 0)
-            {
-                S.BaselineMeasurements = S.Measurements.ToDictionary(k => k.Key, k => k.Value, StringComparer.OrdinalIgnoreCase);
-                S.BaselineLabel = $"首次基准 ({DateTime.Now:MM-dd HH:mm})";
-            }
-            else if (S.BaselineMeasurements.TryGetValue("FL", out var bfl) && S.Measurements.TryGetValue("FL", out var nfl))
-            {
-                S.LastTreatmentComparison = RoomImpulseAnalysis.CompareTreatment(bfl, nfl, S.BaselineLabel, $"最新 ({DateTime.Now:HH:mm})");
-            }
-            _session.SaveSpeakerSession();
-            ScanProgressText.Text = $"✓ 完成全部 {list.Count} 声道扫频！已自动更新 X 光反射与混响建议。";
-            ScanProgressText.Foreground = (Brush)FindResource("GreenBrush");
-            RefreshXRayView();
-        }
-        catch (OperationCanceledException) { ScanProgressText.Text = "已取消 / 停止测量。"; ScanProgressText.Foreground = (Brush)FindResource("TextMuted"); }
-        catch (Exception ex) { ScanProgressText.Text = "测量失败：" + ex.Message; ScanProgressText.Foreground = (Brush)FindResource("RedBrush"); }
-        finally { _busy = false; AutoMeasureAllBtn.Content = "一键全自动扫频与 X 光体检"; }
-    }
-
+    private async void AutoMeasureAll_Click(object sender, RoutedEventArgs e) => await ScanAsync(ScanKind.Full);
+    private async void QuickSubRetestButton_Click(object sender, RoutedEventArgs e) => await ScanAsync(ScanKind.Sub);
     private void StopMeasure_Click(object sender, RoutedEventArgs e) => _runCts?.Cancel();
-
-    private async void QuickSubRetestButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy || string.IsNullOrEmpty(S.OutputDeviceId) || string.IsNullOrEmpty(S.InputDeviceId)) return;
-        _busy = true;
-        _runCts?.Cancel(); _runCts = new CancellationTokenSource();
-        var ct = _runCts.Token;
-        try
-        {
-            await RunCountdownAsync(ct);
-            var subCh = Layout.Channels.FirstOrDefault(c => c.IsSubwoofer) ?? Layout.Channels[0];
-            ScanProgressText.Text = "正在 5 秒快速复测低音交界…";
-            S.Measurements[subCh.Id] = await _measService.MeasureChannelAsync(
-                S.OutputDeviceId, S.InputDeviceId, subCh, S.Room.WiringMode, S.Room.SoundcardChannels,
-                _session.Calibration, S.SafeAmplitude, true, true, ct, S.Room);
-            RefitAllMeasuredChannels();
-            _session.SaveSpeakerSession();
-            RefreshXRayView();
-            ScanProgressText.Text = "✓ 低音炮交界复测已更新。";
-            ScanProgressText.Foreground = (Brush)FindResource("GreenBrush");
-        }
-        catch (OperationCanceledException) { ScanProgressText.Text = "已取消低音炮复测。"; }
-        catch (Exception ex) { ScanProgressText.Text = "复测失败：" + ex.Message; }
-        finally { _busy = false; AutoMeasureAllBtn.Content = "一键全自动扫频与 X 光体检"; }
-    }
 
     private void SaveBaseline_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy) return;
         if (S.Measurements.Count == 0) { SpeakerStatusText.Text = "请先完成一次扫描再设为基准。"; return; }
-        S.BaselineMeasurements = S.Measurements.ToDictionary(k => k.Key, k => k.Value, StringComparer.OrdinalIgnoreCase);
-        S.BaselineLabel = $"基准 ({DateTime.Now:MM-dd HH:mm})";
+        S.BaselineMeasurements = ReferenceChannels.ToDictionary(k => k.Key, k => k.Value, StringComparer.OrdinalIgnoreCase);
+        S.BaselineLabel = $"主听位基准 ({DateTime.Now:MM-dd HH:mm})";
         S.LastTreatmentComparison = null;
         _session.SaveSpeakerSession();
         RefreshXRayView();
         SpeakerStatusText.Text = "已存为改造前基准！";
     }
 
-    private async void CompareTreatment_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy || S.BaselineMeasurements.Count == 0) { SpeakerStatusText.Text = "请先保存改造前基准。"; return; }
-        _busy = true;
-        _runCts?.Cancel(); _runCts = new CancellationTokenSource();
-        var ct = _runCts.Token;
-        try
-        {
-            await RunCountdownAsync(ct);
-            ScanProgressText.Text = "正在复测主箱 (FL) 验收改造效果…";
-            var fl = Layout.Channels.FirstOrDefault(c => c.Id == "FL") ?? Layout.Channels[0];
-            var after = await _measService.MeasureChannelAsync(
-                S.OutputDeviceId, S.InputDeviceId, fl, S.Room.WiringMode, S.Room.SoundcardChannels,
-                _session.Calibration, S.SafeAmplitude, false, false, ct, S.Room);
-            S.Measurements[fl.Id] = after;
-            if (S.BaselineMeasurements.TryGetValue(fl.Id, out var before))
-                S.LastTreatmentComparison = RoomImpulseAnalysis.CompareTreatment(before, after, S.BaselineLabel, $"改造后 ({DateTime.Now:HH:mm})");
-            _session.SaveSpeakerSession();
-            XRayEtcRadio.IsChecked = true;
-            RefreshXRayView();
-            ScanProgressText.Text = S.LastTreatmentComparison?.VerdictHeadline ?? "复测完成。";
-        }
-        catch (OperationCanceledException) { ScanProgressText.Text = "已取消复测。"; }
-        catch (Exception ex) { ScanProgressText.Text = "复测失败：" + ex.Message; }
-        finally { _busy = false; AutoMeasureAllBtn.Content = "一键全自动扫频与 X 光体检"; }
-    }
+    private async void CompareTreatment_Click(object sender, RoutedEventArgs e) => await ScanAsync(ScanKind.Treatment);
 
     private void AddCoffeeTable_Click(object sender, RoutedEventArgs e) =>
         AddObstacle(new RoomObstacle { Name = "茶几", Kind = ObstacleKind.CoffeeTable, CenterX = S.Room.RoomWidthM * 0.5, CenterY = Math.Max(0.8, S.Room.ListenerFromFrontM - 0.85), WidthM = 1.15, DepthM = 0.65, HeightM = 0.45 });
@@ -1230,13 +1252,18 @@ public partial class SpeakerView : UserControl
                 sp.Children.Add(new TextBlock { Text = sl.RangeLabel, FontSize = 10, Foreground = (Brush)FindResource("TextMuted") });
             var bar = new Slider { Minimum = sl.MinDb, Maximum = sl.MaxDb, Value = curVal, TickFrequency = 0.5, IsSnapToTickEnabled = true, Margin = new Thickness(0, 4, 0, 0) };
             var captured = sl;
+            bool startingDrag = true;
+            bar.PreviewMouseLeftButtonDown += (_, _) => startingDrag = true;
             bar.ValueChanged += (_, _) =>
             {
+                if (_busy) return;
+                if (startingDrag || !bar.IsMouseCaptureWithin) RememberRoomEdit();
+                startingDrag = false;
                 S.ToneSliderGains[captured.Id] = Math.Round(bar.Value, 1);
                 valTxt.Text = $"{bar.Value:+0.0;-0.0;0.0} dB";
                 SaveCurrentIntoActiveAbcdSlot();
                 UpdateTonePreviewChart();
-                _session.SaveSpeakerSession();
+                _session.ScheduleSave(true);
             };
             sp.Children.Add(bar);
             card.Child = sp;
@@ -1257,43 +1284,23 @@ public partial class SpeakerView : UserControl
         };
         if (S.LastDailyDelta != null && S.LastDailyDelta.ResidualCurve.Count > 0)
             list.Add(new ChartSeries { Label = "今日房间变化", Points = S.LastDailyDelta.ResidualCurve, Color = Color.FromRgb(244, 199, 89), Dashed = true, Thickness = 1.6 });
+        var target = RoomTargetLibrary.All.FirstOrDefault(t => t.Id == S.TargetId);
+        RoomTargetButton.Content = target?.Name ?? (S.TargetId == "" ? "无 · 选择目标曲线 ▾" : "曲线不可用 ▾");
+        if (target != null) list.Add(new ChartSeries { Label = target.Name, Points = target.Points, Color = Colors.Gold, Thickness = 1.5 });
         TonePreviewChart.SetData(list);
         ToneSummaryText.Text = "当前：" + ToneSliderLibrary.Describe(S.ToneSliderGains);
     }
 
     private void ResetToneSliders_Click(object sender, RoutedEventArgs e)
     {
+        RememberRoomEdit();
         S.ToneSliderGains.Clear();
         SaveCurrentIntoActiveAbcdSlot();
         RefreshToneTab();
         _session.SaveSpeakerSession();
     }
 
-    private async void QuickDailyScan_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy || string.IsNullOrEmpty(S.OutputDeviceId) || string.IsNullOrEmpty(S.InputDeviceId)) return;
-        if (!S.BaselineMeasurements.TryGetValue("FL", out var baseFl))
-        {
-            DailyDeltaHeadlineText.Text = "请先到「② 体检与X光」完成一次基准扫描。";
-            return;
-        }
-        _busy = true;
-        try
-        {
-            DailyDeltaHeadlineText.Text = "正在 5 秒快扫今日房间变化…";
-            var fresh = await _measService.QuickDailyScanAsync(S.OutputDeviceId, S.InputDeviceId, Layout, S.Room, _session.Calibration, S.SafeAmplitude, p => DailyDeltaHeadlineText.Text = p);
-            foreach (var kv in fresh) S.Measurements[kv.Key] = kv.Value;
-            if (fresh.TryGetValue("FL", out var todayFl))
-            {
-                S.LastDailyDelta = RoomImpulseAnalysis.CompareDailySnapshot(baseFl, todayFl);
-                RenderDailyDelta(S.LastDailyDelta);
-                UpdateTonePreviewChart();
-            }
-            _session.SaveSpeakerSession();
-        }
-        catch (Exception ex) { DailyDeltaHeadlineText.Text = "快扫失败：" + ex.Message; }
-        finally { _busy = false; }
-    }
+    private async void QuickDailyScan_Click(object sender, RoutedEventArgs e) => await ScanAsync(ScanKind.Daily);
 
     private void RenderDailyDelta(DailyRoomDeltaReport delta)
     {
@@ -1307,7 +1314,10 @@ public partial class SpeakerView : UserControl
 
     private void ApplyDailyTrim_Click(object sender, RoutedEventArgs e)
     {
+        if (S.TargetId == "") { SpeakerStatusText.Text = "请先选择目标曲线。"; return; }
         RefitAllMeasuredChannels();
+        SaveCurrentIntoActiveAbcdSlot();
+        _session.SaveSpeakerSession();
         SyncVirtualCardButton_Click(sender, e);
         DailyDeltaHeadlineText.Text = "✓ 已按今日房间变化刷新均衡并同步至 RLA 虚拟声卡！";
         DailyDeltaHeadlineText.Foreground = (Brush)FindResource("GreenBrush");
@@ -1322,6 +1332,7 @@ public partial class SpeakerView : UserControl
         {
             Name = name,
             ChannelEqs = S.ChannelEqs.ToDictionary(k => k.Key, k => k.Value.Select(b => new EqBand { Type = b.Type, Enabled = b.Enabled, Frequency = b.Frequency, GainDb = b.GainDb, Q = b.Q }).ToList(), StringComparer.OrdinalIgnoreCase),
+            TargetId = S.TargetId,
             ToneSliderGains = new Dictionary<string, double>(S.ToneSliderGains)
         });
         RefreshSceneSnapshots();
@@ -1340,6 +1351,8 @@ public partial class SpeakerView : UserControl
             {
                 S.ChannelEqs = cap.ChannelEqs.ToDictionary(k => k.Key, k => k.Value.ToList(), StringComparer.OrdinalIgnoreCase);
                 S.ToneSliderGains = new Dictionary<string, double>(cap.ToneSliderGains);
+                S.TargetId = cap.TargetId;
+                SaveCurrentIntoActiveAbcdSlot();
                 RefreshToneTab();
                 SyncVirtualCardButton_Click(b, new RoutedEventArgs());
                 SpeakerStatusText.Text = $"已秒切场景「{cap.Name}」";
@@ -1351,8 +1364,9 @@ public partial class SpeakerView : UserControl
     // ==================== 拟合、虚拟声卡同步与 APO/RLP 导出 ====================
     private void RefitAllMeasuredChannels()
     {
-        var baseTarget = RoomTargetLibrary.Find(S.TargetId).Points.ToList();
-        var effectiveTarget = ToneSliderLibrary.Apply(baseTarget, S.ToneSliderGains);
+        var target = RoomTargetLibrary.All.FirstOrDefault(t => t.Id == S.TargetId);
+        if (target == null) { if (S.TargetId == "") S.ChannelEqs.Clear(); return; }
+        var effectiveTarget = target.Points.ToList();
         double sch = RoomAcoustics.EstimateSchroederHz(S.Room);
         S.ChannelEqs.Clear();
         foreach (var kv in S.Measurements)
@@ -1388,8 +1402,8 @@ public partial class SpeakerView : UserControl
     private void SyncVirtualCardButton_Click(object sender, RoutedEventArgs e)
     {
         var (fl, fr, pre) = BuildEffectiveStereoEq();
-        if (fl.Count == 0) { SpeakerStatusText.Text = "请先扫描房间或调整听感滑杆。"; return; }
-        _session.SetStereoMatchedEq(fl, fl, fr, pre, 0, $"音响 · {Layout.Id} · {S.AbcdSlots[S.ActiveAbcdIndex].Name}", autoSave: true);
+
+        _session.LoadSpeakerAbcdSlotToBridge(S.ActiveAbcdIndex);
         SpeakerStatusText.Text = "已同步至 RLA 虚拟声卡！";
         SpeakerStatusText.Foreground = (Brush)FindResource("GreenBrush");
     }
@@ -1398,7 +1412,7 @@ public partial class SpeakerView : UserControl
     {
         var (fl, fr, pre) = BuildEffectiveStereoEq();
         if (fl.Count == 0) { SpeakerStatusText.Text = "请先扫描房间或调整听感滑杆后再写入 RLP。"; return; }
-        _session.SetStereoMatchedEq(fl, fl, fr, pre, 0, $"音响 · {Layout.Id} · {S.AbcdSlots[S.ActiveAbcdIndex].Name}", autoSave: true);
+        _session.LoadSpeakerAbcdSlotToBridge(S.ActiveAbcdIndex);
         var dlg = new RlpImportWindow(_session) { Owner = Window.GetWindow(this) };
         dlg.ShowDialog();
         if (dlg.Imported)
@@ -1407,17 +1421,13 @@ public partial class SpeakerView : UserControl
 
     private void ExportApoButton_Click(object sender, RoutedEventArgs e)
     {
-        if (S.ChannelEqs.Count == 0)
-        {
-            var (fl, _, _) = BuildEffectiveStereoEq();
-            if (fl.Count == 0) { SpeakerStatusText.Text = "尚无可导出的 EQ，请先完成扫描或调整听感滑杆。"; return; }
-            S.ChannelEqs["FL"] = fl;
-            S.ChannelEqs["FR"] = fl.ToList();
-        }
+        var (fl, fr, _) = BuildEffectiveStereoEq();
+        if (fl.Count == 0) { SpeakerStatusText.Text = "尚无可导出的 EQ。"; return; }
         var dlg = new SaveFileDialog { Title = "导出 Equalizer APO 多声道配置", Filter = "Equalizer APO 配置 (*.txt)|*.txt", FileName = ProjectFileDialogs.SafeName(S.ProjectName) + $"_{Layout.Id}_APO.txt" };
         if (dlg.ShowDialog() != true) return;
         var delays = RoomAcoustics.ComputeDelays(Layout, S.Room).ToDictionary(d => d.ChannelId, StringComparer.OrdinalIgnoreCase);
         var roEqs = S.ChannelEqs.ToDictionary(k => k.Key, k => (IReadOnlyList<EqBand>)k.Value, StringComparer.OrdinalIgnoreCase);
+        roEqs["FL"] = fl; roEqs["FR"] = fr;
         File.WriteAllText(dlg.FileName, MultiChannelApoExporter.BuildConfig(S.Room, Layout, roEqs, delays, S.ProjectName), new UTF8Encoding(true));
         SpeakerStatusText.Text = "已导出 APO：" + Path.GetFileName(dlg.FileName);
         SpeakerStatusText.Foreground = (Brush)FindResource("GreenBrush");

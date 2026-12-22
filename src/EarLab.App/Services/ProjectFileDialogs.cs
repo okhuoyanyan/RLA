@@ -13,7 +13,7 @@ public static class ProjectFileDialogs
     }
 
     /// <summary>返回保存路径；取消返回 null。失败抛出异常，由调用者给出简短提示。</summary>
-    public static string? SaveAs(EarLabSession session)
+    public static string? SaveAs(EarLabSession session, bool copy = false)
     {
         var dlg = new SaveFileDialog
         {
@@ -23,7 +23,7 @@ public static class ProjectFileDialogs
             AddExtension = true, DefaultExt = ".rla.json", OverwritePrompt = true
         };
         if (dlg.ShowDialog() != true) return null;
-        session.SaveProjectTo(dlg.FileName);
+        if (copy) session.SaveCopy(dlg.FileName); else session.SaveProjectTo(dlg.FileName);
         return dlg.FileName;
     }
 

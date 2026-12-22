@@ -31,7 +31,7 @@
                         <Border Height="1" Background="{StaticResource BorderBrushSoft}" Margin="18,16,18,0" IsHitTestVisible="False"/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="16,0,16,13">
-                        <TextBlock Text="RLA 1.0.5" FontSize="10.5" Foreground="{StaticResource TextMuted}" Margin="2,0,0,0"/>
+                        <TextBlock x:Name="VersionText" FontSize="10.5" Foreground="{StaticResource TextMuted}" Margin="2,0,0,0"/>
                     </StackPanel>
                     <StackPanel Margin="0,12,0,0">
                         <TextBlock Text="开始" FontSize="10.5" Foreground="{StaticResource TextMuted}" Margin="22,0,0,6"/>

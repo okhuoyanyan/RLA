@@ -148,6 +148,7 @@ public partial class TargetHubView : UserControl
         if (RefList.SelectedItem is not TargetCurve t) return;
         bool changed = _session.ActiveTarget?.Id != t.Id;
         _session.SetActiveTarget(t.Id);
+        _session.PendingTargetFit = changed && _returnPage == "home";
         if (changed) _session.StatusMessage = $"已选择调音目标：{t.Name}";
         (Window.GetWindow(this) as MainWindow)?.ShowPage(_returnPage);
     }

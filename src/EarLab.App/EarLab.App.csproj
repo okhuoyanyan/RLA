@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>RLA</AssemblyName>
     <RootNamespace>EarLab.App</RootNamespace>
-    <Version>1.0.5</Version>
+    <Version>1.0.9</Version>
     <ApplicationTitle>RLA · 声学工作台</ApplicationTitle>
     <ApplicationIcon>Assets\RLA.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
@@ -42,8 +42,16 @@
     <Content Include="..\..\data\**\*" Link="data\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\driver\tools\RlaUsbAudio\RlaUsbAudio.exe" Link="usbip\RlaUsbAudio.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\driver\tools\RlaUsbAudio\RlaUsbAudio.exe')" />
     <Content Include="..\..\driver\usbip\pkg\**\*" Link="usbip\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\driver\usbip\pkg')" />
-    <Content Include="..\..\driver\vendor\virtual-cables\LICENSE.txt" Link="usbip\Virtual-Cables-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\driver\vendor\virtual-cables\LICENSE.txt')" />
-    <Content Include="..\..\driver\vendor\virtual-cables\LICENSES\**\*" Link="usbip\LICENSES\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\driver\vendor\virtual-cables\LICENSES')" />
+    <Content Include="..\..\driver\licenses\virtual-cables\LICENSE.txt" Link="usbip\Virtual-Cables-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\driver\licenses\virtual-cables\LICENSES\**\*" Link="usbip\LICENSES\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <PropertyGroup Condition="'$(RlaPreview)' == 'true'">
+    <Version>1.0.9-preview.1</Version>
+    <DefineConstants>$(DefineConstants);RLA_PREVIEW</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Windows 启动助手和加载驱动时需要真实文件路径。 -->
+    <Content Update="..\..\driver\**\*" ExcludeFromSingleFile="true" />
+  </ItemGroup>
 </Project>

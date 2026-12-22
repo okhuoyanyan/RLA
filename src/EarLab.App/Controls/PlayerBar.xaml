@@ -40,8 +40,7 @@
                 <TextBlock x:Name="MessageText" Grid.Row="2" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
             </Grid>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <CheckBox x:Name="EqCheck" Content="EQ 生效" IsChecked="True" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,10,0" Click="EqCheck_Click" ToolTip="关闭即无 EQ 直通，播放器会做近似响度对齐"/>
-                <Button x:Name="AbButton" Style="{StaticResource SmallButton}" Content="A/B 对比（未保存）" IsEnabled="False" Click="AbButton_Click" ToolTip="先在微调页保存一个对比版本，再修改并对比"/>
+                <Button x:Name="AbButton" Style="{StaticResource SmallButton}" Content="按住听原声" PreviewMouseLeftButtonDown="OriginalDown" PreviewMouseLeftButtonUp="OriginalUp" LostMouseCapture="OriginalUp" LostKeyboardFocus="OriginalUp" PreviewKeyDown="OriginalKeyDown" PreviewKeyUp="OriginalKeyUp" ToolTip="松开后恢复当前预设"/>
             </StackPanel>
             <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                 <Border Background="#12253B" BorderBrush="#223B57" BorderThickness="1" CornerRadius="6" Padding="9,5">

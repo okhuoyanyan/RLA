@@ -15,6 +15,17 @@ public partial class HardwareSettingsWindow : Window
     private readonly bool _isSpeakerMode;
     private CancellationTokenSource? _testCts;
     private bool _ready;
+    private SpeakerWiringMode _wiring;
+    private CalibrationProfile? _speakerCal;
+    private string _calInput = "";
+    private int _sequence;
+
+    private void UpdateCalibrationStatus()
+    {
+        CalStatusText.Text = !_isSpeakerMode ? _session.CalibrationStatus :
+            _speakerCal != null && _calInput == (InputCombo.SelectedItem as AudioDeviceInfo)?.Id
+                ? $"{_speakerCal.Name} · {_speakerCal.RangeLabel}" : "此麦克风未校准 · 请导入 90° 文件";
+    }
     public bool Saved { get; private set; }
     public string SelectedOutputId { get; private set; } = "";
     public string SelectedInputId { get; private set; } = "";
@@ -25,7 +36,10 @@ public partial class HardwareSettingsWindow : Window
         _measService = new SpeakerMeasurementService(session.Audio);
         _isSpeakerMode = isSpeakerMode;
         InitializeComponent();
-        Closed += (_, _) => { _testCts?.Cancel(); _testCts?.Dispose(); };
+        Closed += (_, _) => { _sequence++; _testCts?.Cancel(); _testCts?.Dispose(); };
+        _wiring = session.Speaker.Room.WiringMode;
+        _speakerCal = session.Speaker.MicrophoneCalibration;
+        _calInput = session.Speaker.CalibratedInputId;
 
         SubtitleText.Text = isSpeakerMode
             ? "当前为音响模式：统一设置输出声卡、测量麦克风、校准文件与各声道发声自检。"
@@ -60,7 +74,7 @@ public partial class HardwareSettingsWindow : Window
 
         _ready = true;
         UpdateMeta();
-        CalStatusText.Text = _session.CalibrationStatus;
+        UpdateCalibrationStatus();
     }
 
     private void RebuildWiringOptions(SpeakerLayoutSpec layout)
@@ -88,14 +102,14 @@ public partial class HardwareSettingsWindow : Window
                 items.Add((SpeakerWiringMode.VirtualPhantomCenter, "兼容：无实体中置（混入 FL/FR）"));
                 break;
         }
-        if (items.All(x => x.Mode != _session.Speaker.Room.WiringMode))
-            _session.Speaker.Room.WiringMode = items[0].Mode;
+        if (items.All(x => x.Mode != _wiring))
+            _wiring = items[0].Mode;
         WiringCombo.Items.Clear();
         foreach (var (m, lbl) in items)
             WiringCombo.Items.Add(new ComboBoxItem { Tag = ((int)m).ToString(), Content = lbl });
         WiringCombo.IsEnabled = items.Count > 1;
         foreach (ComboBoxItem ci in WiringCombo.Items)
-            if (int.TryParse(ci.Tag?.ToString(), out int v) && v == (int)_session.Speaker.Room.WiringMode)
+            if (int.TryParse(ci.Tag?.ToString(), out int v) && v == (int)_wiring)
             { WiringCombo.SelectedItem = ci; break; }
     }
 
@@ -114,7 +128,7 @@ public partial class HardwareSettingsWindow : Window
                 ToolTip = $"点击播放「{ch.Name}」辨识音"
             };
             var c = ch;
-            btn.Click += async (_, _) => await PlayChannelAsync(c);
+            btn.Click += async (_, _) => { _sequence++; await PlayChannelAsync(c); };
             ChannelTestGrid.Children.Add(btn);
         }
     }
@@ -129,18 +143,20 @@ public partial class HardwareSettingsWindow : Window
         TestToneStatusText.Text = $"正在播音：{ch.Name} ({ch.ShortTag})…";
         try
         {
-            await _measService.PlayChannelTestToneAsync(outId, ch, _session.Speaker.Room.WiringMode, chCount, 0.16, cts.Token);
+            await _measService.PlayChannelTestToneAsync(outId, ch, _wiring, chCount, 0.16, cts.Token);
             if (!cts.IsCancellationRequested) TestToneStatusText.Text = $"「{ch.Name}」发声完成。";
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { TestToneStatusText.Text = "播音失败：" + ex.Message; }
+        catch (Exception ex) { _sequence++; TestToneStatusText.Text = "播音失败：" + ex.Message; }
     }
 
     private async void TestAllChannels_Click(object sender, RoutedEventArgs e)
     {
         var layout = SpeakerLayoutLibrary.Find(_session.Speaker.Room.LayoutId);
+        int sequence = ++_sequence;
         foreach (var ch in layout.Channels)
         {
+            if (sequence != _sequence || !IsVisible) break;
             await PlayChannelAsync(ch);
             await Task.Delay(250);
         }
@@ -164,6 +180,8 @@ public partial class HardwareSettingsWindow : Window
     private void OutputCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready) return;
+        _sequence++;
+        _testCts?.Cancel();
         UpdateMeta();
     }
 
@@ -171,12 +189,15 @@ public partial class HardwareSettingsWindow : Window
     {
         if (!_ready) return;
         UpdateMeta();
+        UpdateCalibrationStatus();
     }
 
     private void WiringCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || WiringCombo.SelectedItem is not ComboBoxItem ci || !int.TryParse(ci.Tag?.ToString(), out int v)) return;
-        _session.Speaker.Room.WiringMode = (SpeakerWiringMode)v;
+        _sequence++;
+        _testCts?.Cancel();
+        _wiring = (SpeakerWiringMode)v;
     }
 
     private void ImportCal_Click(object sender, RoutedEventArgs e)
@@ -189,8 +210,19 @@ public partial class HardwareSettingsWindow : Window
         if (dlg.ShowDialog(this) != true) return;
         try
         {
-            _session.LoadCalibration(dlg.FileName);
-            CalStatusText.Text = _session.CalibrationStatus;
+            if (_isSpeakerMode)
+            {
+                if (InputCombo.SelectedItem is not AudioDeviceInfo mic)
+                    throw new InvalidOperationException("请先选择测量麦克风。");
+                var parsed = CalibrationParser.ParseFile(dlg.FileName, invert: true);
+                if (parsed.Profile == null)
+                    throw new InvalidOperationException(string.Join(" ", parsed.Warnings));
+                if (!RlaDialog.Confirm(this, "确认麦克风方向", $"请确认 {parsed.Profile.Name} 是 {mic.Name} 的 90° 朝上校准文件。", "确认导入", "取消")) return;
+                _speakerCal = parsed.Profile;
+                _calInput = mic.Id;
+            }
+            else _session.LoadCalibration(dlg.FileName);
+            UpdateCalibrationStatus();
         }
         catch (Exception ex)
         {
@@ -200,8 +232,13 @@ public partial class HardwareSettingsWindow : Window
 
     private void ClearCal_Click(object sender, RoutedEventArgs e)
     {
-        _session.ClearCalibration();
-        CalStatusText.Text = _session.CalibrationStatus;
+        if (_isSpeakerMode)
+        {
+            _speakerCal = null;
+            _calInput = "";
+        }
+        else _session.ClearCalibration();
+        UpdateCalibrationStatus();
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
@@ -211,6 +248,9 @@ public partial class HardwareSettingsWindow : Window
 
         if (_isSpeakerMode)
         {
+            _session.Speaker.Room.WiringMode = _wiring;
+            _session.Speaker.MicrophoneCalibration = _speakerCal;
+            _session.Speaker.CalibratedInputId = _calInput;
             _session.Speaker.OutputDeviceId = SelectedOutputId;
             _session.Speaker.InputDeviceId = SelectedInputId;
             if (OutputCombo.SelectedItem is AudioDeviceInfo so)

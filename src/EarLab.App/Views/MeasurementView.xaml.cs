@@ -17,6 +17,7 @@ public partial class MeasurementView : UserControl
     private bool _projectSyncing;
     private bool _busy;
     private bool _awaitingRight;
+    private MeasurementResult? _pendingFirstSide;
     private CancellationTokenSource? _cts;
     private bool _subscribed;
 
@@ -40,7 +41,8 @@ public partial class MeasurementView : UserControl
         AmpCombo.SelectionChanged += AmpCombo_SelectionChanged;
         ModeCombo.ItemsSource = ModeChoices; AmpCombo.ItemsSource = AmpChoices;
         Loaded += (_, _) => Subscribe();
-        Unloaded += (_, _) => Unsubscribe();
+        Unloaded += (_, _) => { _cts?.Cancel(); Unsubscribe(); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) _cts?.Cancel(); };
         SyncAll();
     }
 
@@ -93,6 +95,7 @@ public partial class MeasurementView : UserControl
         if (_projectSyncing) return;
         _session.ProjectName = string.IsNullOrWhiteSpace(ProjectNameBox.Text) ? "未命名项目" : ProjectNameBox.Text.Trim();
         _session.HeadphoneName = string.IsNullOrWhiteSpace(HeadphoneBox.Text) ? "我的耳机" : HeadphoneBox.Text.Trim();
+        _session.AutoSave();
     }
 
     private void SaveLocalButton_Click(object sender, RoutedEventArgs e)
@@ -239,8 +242,15 @@ public partial class MeasurementView : UserControl
 
     private void RefreshButtons()
     {
-        StartButton.IsEnabled = !_busy; LeftOnlyButton.IsEnabled = !_busy; RightOnlyButton.IsEnabled = !_busy; TestLevelButton.IsEnabled = !_busy;
-        if (_busy) StartButton.Content = "测量中，请保持耳机与人工耳不动…";
+        if (_pendingFirstSide != null && _pendingFirstSide != _session.Left && _pendingFirstSide != _session.Right)
+        {
+            _pendingFirstSide = null;
+            _awaitingRight = false;
+        }
+        bool stopping = _cts?.IsCancellationRequested == true;
+        StartButton.IsEnabled = !stopping;
+        TestLevelButton.IsEnabled = !_busy;
+        if (_busy) StartButton.Content = stopping ? "正在停止…" : "停止";
         else if (_awaitingRight) StartButton.Content = "继续：换好右耳塞后测右耳";
         else StartButton.Content = "开始测量：先左耳";
         LeftOnlyButton.IsEnabled = !_busy; RightOnlyButton.IsEnabled = !_busy;
@@ -290,42 +300,72 @@ public partial class MeasurementView : UserControl
     private async void TestLevelButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        _busy = true; RefreshButtons(); LevelText.Text = "正在试音并采集输入…"; StatusText.Text = "试音：请确认耳机在人工耳中，听得到轻柔的 1 kHz 提示音。";
+        _busy = true; _cts = new CancellationTokenSource(); RefreshButtons();
+        LevelText.Text = "正在试音并采集输入…"; StatusText.Text = "正在试音，点击「停止」可取消。";
         try
         {
-            var res = await _session.Audio.CheckLevelAsync(_session.OutputDeviceId, _session.InputDeviceId, ChannelSide.Left, _session.OutputAmplitude);
+            var res = await _session.Audio.CheckLevelAsync(_session.OutputDeviceId, _session.InputDeviceId, ChannelSide.Left, _session.OutputAmplitude, _cts.Token);
+            _cts.Token.ThrowIfCancellationRequested();
             LevelText.Text = res.Message;
             LevelText.Foreground = res.HasSignal ? (Brush)FindResource("GreenBrush") : (Brush)FindResource("GoldBrush");
             StatusText.Text = res.HasSignal ? "试音通过：输入有有效信号。" : "试音完成，但输入信号不足。";
         }
+        catch (Exception ex) when (ex is OperationCanceledException || _cts?.IsCancellationRequested == true)
+        {
+            LevelText.Text = "";
+            StatusText.Text = "试音已停止。";
+        }
         catch (Exception ex) { LevelText.Text = "试音失败：" + ex.Message; LevelText.Foreground = (Brush)FindResource("RedBrush"); }
-        finally { _busy = false; RefreshButtons(); }
+        finally { _busy = false; _cts?.Dispose(); _cts = null; RefreshButtons(); }
     }
 
     private async void StartButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
-        if (_awaitingRight) await MeasureSidesAsync(false, true, false);
-        else await MeasureSidesAsync(true, false, true);
+        if (_busy)
+        {
+            _cts?.Cancel();
+            RefreshButtons();
+            return;
+        }
+        if (_awaitingRight) await MeasureSideAsync(ChannelSide.Right, false);
+        else await MeasureSideAsync(ChannelSide.Left, true);
     }
 
-    private async void LeftOnlyButton_Click(object sender, RoutedEventArgs e) { if (!_busy) await MeasureSidesAsync(true, false, false); }
-    private async void RightOnlyButton_Click(object sender, RoutedEventArgs e) { if (!_busy) await MeasureSidesAsync(false, true, false); }
+    private async void LeftOnlyButton_Click(object sender, RoutedEventArgs e) { if (!_busy) await MeasureSideAsync(ChannelSide.Left, false); }
+    private async void RightOnlyButton_Click(object sender, RoutedEventArgs e) { if (!_busy) await MeasureSideAsync(ChannelSide.Right, false); }
 
-    private async Task MeasureSidesAsync(bool left, bool right, bool armRightAfter)
+    private async Task MeasureSideAsync(ChannelSide side, bool armRightAfter)
     {
         if (_busy) return;
         _busy = true; _cts = new CancellationTokenSource(); RefreshButtons(); LevelText.Text = "";
         try
         {
-            if (left) await MeasureOneAsync(ChannelSide.Left);
-            if (right) await MeasureOneAsync(ChannelSide.Right);
-            if (left && right) _awaitingRight = false;
-            else if (left && armRightAfter) _awaitingRight = true;
-            else if (right) _awaitingRight = false;
-            StatusText.Text = "测量完成。" + (armRightAfter ? "左耳已出曲线，请换右耳塞后继续；也可直接去调音。" : "");
+            var result = await MeasureOneAsync(side);
+            _cts.Token.ThrowIfCancellationRequested();
+            if (!GuidedAutoRunner.IsUsable(result))
+            {
+                StatusText.Text = result.Clipping ? "输入过强，请降低电平后重测。已保留原数据。" :
+                    "测量未通过。请检查接线、密封和底噪后重测，原数据已保留。";
+                return;
+            }
+            // 从实际完成的这一组配对，不能从上个项目或旧报告取回另一耳。
+            bool completesPair = !armRightAfter && _pendingFirstSide is { } first && first.Side != result.Side
+                && (first == _session.Left || first == _session.Right);
+            if (completesPair && !MeasurementReview.SameSetup(_pendingFirstSide!, result))
+            {
+                StatusText.Text = "测量条件已改变。请恢复原设备和测量模式，或从左耳重新开始。";
+                _awaitingRight = false;
+                return;
+            }
+            if (!completesPair) _session.ResetGuidedRun();
+            _session.SetMeasurement(result);
+            _pendingFirstSide = completesPair ? null : result;
+            _awaitingRight = !completesPair && armRightAfter;
+            _session.InitializePresetsFromMeasurement(singleSideComplete: !completesPair && !armRightAfter);
+            StatusText.Text = _awaitingRight ? "左耳已出曲线，请换右耳塞后继续。" : "测量完成。";
+            if (completesPair) MeasurementReview.Completed(this, _session, message => StatusText.Text = message);
         }
-        catch (OperationCanceledException) { StatusText.Text = "已取消测量。"; }
+        catch (Exception ex) when (ex is OperationCanceledException || _cts?.IsCancellationRequested == true) { LevelText.Text = ""; StatusText.Text = "已取消测量，保留原数据。"; }
         catch (Exception ex) { StatusText.Text = "测量失败：" + ex.Message; StatusText.Foreground = (Brush)FindResource("RedBrush"); }
         finally
         {
@@ -334,7 +374,7 @@ public partial class MeasurementView : UserControl
         }
     }
 
-    private async Task MeasureOneAsync(ChannelSide side)
+    private async Task<MeasurementResult> MeasureOneAsync(ChannelSide side)
     {
         var mode = _session.CurrentMode();
         if (string.IsNullOrEmpty(_session.OutputDeviceId) || string.IsNullOrEmpty(_session.InputDeviceId)) throw new InvalidOperationException("请先选择输入与输出设备。");
@@ -346,11 +386,13 @@ public partial class MeasurementView : UserControl
         };
         string sideName = side == ChannelSide.Left ? "左耳" : "右耳";
         StatusText.Text = $"正在测量{sideName} · {mode.Label}…";
-        var progress = new Progress<string>(s => StatusText.Text = $"{sideName}：{s}");
-        var result = await _session.Audio.MeasureAsync(req, _session.Calibration, progress, _cts?.Token ?? CancellationToken.None);
-        _session.SetMeasurement(result);
+        var token = _cts!.Token;
+        var progress = new Progress<string>(s => { if (!token.IsCancellationRequested && _cts?.Token == token) StatusText.Text = $"{sideName}：{s}"; });
+        var result = await _session.Audio.MeasureAsync(req, _session.Calibration, progress, token);
+        token.ThrowIfCancellationRequested();
         LevelText.Text = $"最近：{sideName} · 峰值 {result.PeakDb:0.0} dBFS · SNR {result.SnrDb:0.0} dB";
         LevelText.Foreground = result.Quality == "Good" ? (Brush)FindResource("GreenBrush") : (result.Quality == "Usable" ? (Brush)FindResource("GoldBrush") : (Brush)FindResource("RedBrush"));
+        return result;
     }
 
     private void GoTuneButton_Click(object sender, RoutedEventArgs e) => (Window.GetWindow(this) as MainWindow)?.ShowPage("tune");

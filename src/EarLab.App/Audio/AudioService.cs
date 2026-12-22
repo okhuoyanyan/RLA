@@ -55,6 +55,14 @@ public sealed class MeasurementResult
     public List<CurvePoint> SmoothCalibrated { get; set; } = new();
     public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.Now;
     public string CalibrationName { get; set; } = "未校准";
+    private bool _isStereoCapture;
+    public bool IsStereoCapture
+    {
+        // 旧工程没有布尔标记，但保存了双耳 M2 专用的模式名称。
+        get => _isStereoCapture || ModeLabel == "双声道同步幅频";
+        set => _isStereoCapture = value;
+    }
+    public string CalibrationSha256 { get; set; } = "";
     public string? WavPath { get; set; }
     /// <summary>M1 扫频得到的复频响相位（相对 1 kHz，单位度；M2 为空）。</summary>
     public List<CurvePoint> PhaseDegrees { get; set; } = new();
@@ -64,6 +72,7 @@ public sealed class MeasurementResult
     public DecayGrid? Decay { get; set; }
     /// <summary>M1 门控 120ms 脉冲响应（峰值归一，采样率=输出采样率）；与原始 WAV 一起用于复核。</summary>
     public List<double> ImpulseResponse { get; set; } = new();
+    public string? ImpulseWindow { get; set; }
     public int ImpulsePeakIndex { get; set; }
     /// <summary>本次测量内部自动连测并相干平均的次数（M1 自动测量默认 3 次；单次/旧工程为 1）。</summary>
     public int RepeatCount { get; set; } = 1;
@@ -77,6 +86,8 @@ public sealed class CaptureTopologyResult
 {
     public bool Detected { get; set; }
     public bool IsStereo { get; set; }
+    public bool IsReversed { get; set; }
+    public double PeakDb { get; set; }
     public int Channels { get; set; }
     public double LeftRmsDb { get; set; }
     public double RightRmsDb { get; set; }
@@ -272,65 +283,45 @@ public sealed class AudioService
             : await MeasureNoiseAsync(req, calibration, mode, progress, ct, playbackEq);
     }
 
-    /// <summary>
-    /// 识别采集拓扑：有些单声道 USB 人工耳在 Windows 下会复制成两个完全相同的采集通道。
-    /// 仅看通道数不可靠，所以先只向左声道发一个短试音：
-    ///   - 只有 1 个采集通道 → 单声道系统；
-    ///   - 2 个通道电平接近/相关（复制）→ 单声道系统，仍按左右依次测量；
-    ///   - 2 个通道中右耳显著更低 → 真双声道人工耳系统，左右耳可同时测量。
-    /// 换设备后由会话用设备对键使旧识别失效。本方法不改工程或 EQ。
-    /// </summary>
+    /// <summary>仅供用户选择双人工耳后调用。左右试音使用相同电平，分别采集两路输入。</summary>
     public async Task<CaptureTopologyResult> DetectCaptureTopologyAsync(string outputId, string inputId, double amplitude = 0.05, CancellationToken ct = default)
     {
-        CaptureHandle? cap = null;
         try
         {
+            ct.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(outputId) || string.IsNullOrEmpty(inputId))
                 return new CaptureTopologyResult { Message = "请先选择输出与输入设备。" };
             using var enumerator = new MMDeviceEnumerator();
             using var outDev = enumerator.GetDevice(outputId);
-            using var inDev = enumerator.GetDevice(inputId);
-            cap = CaptureHandle.Start(inDev);
-            int channels = cap.Channels;
-            if (channels < 2)
-                return new CaptureTopologyResult { Detected = true, IsStereo = false, Channels = channels, Message = $"单声道采集系统（{channels} 个采集通道）· 左右耳依次测量。" };
-            int outRate = outDev.AudioClient.MixFormat.SampleRate;
-            var sine = SweepSignal.GenerateSine(outRate, 1.05, 1000, Math.Clamp(amplitude, 0.005, 0.6));
-            var stereo = SweepSignal.ToFloat(sine, 0, 2); // 只给左声道，检查另一采集通道是否独立
-            await Task.Delay(220, ct);
-            await PlaySamplesAsync(outputId, stereo, outRate, 2, false, ct);
-            await Task.Delay(300, ct);
-            var data = cap.StopAndReadChannels();
-            if (data.Length < 2)
-                return new CaptureTopologyResult { Detected = true, IsStereo = false, Channels = data.Length, Message = "单声道采集系统（仅一个采集通道）· 左右耳依次测量。" };
-            static double Rms(double[] x) { double sum = 0; foreach (double v in x) sum += v * v; return 10 * Math.Log10(Math.Max(1e-24, sum / Math.Max(1, x.Length))); }
-            double left = Rms(data[0]), right = Rms(data[1]);
-            bool hasLeft = left > -75;
-            if (!hasLeft)
-                return new CaptureTopologyResult { Detected = false, Channels = data.Length, LeftRmsDb = left, RightRmsDb = right, Message = "双声道识别试音未检测到左耳通道信号，请检查人工耳输入连接与输出电平。" };
-            // 两个采集通道电平只差 ≤12 dB 视为同一单路麦克风被复制到两个通道（典型单声道 USB 人工耳）。
-            bool duplicated = right > left - 12;
-            return new CaptureTopologyResult
+            int rate = outDev.AudioClient.MixFormat.SampleRate;
+            var tones = StereoProbe.Generate(rate,amplitude);
+            async Task<(double[][] Data,int Rate)> Record(int side)
             {
-                Detected = true, IsStereo = !duplicated, Channels = data.Length, LeftRmsDb = left, RightRmsDb = right,
-                Message = duplicated
-                    ? $"单声道采集系统：试音时两个采集通道电平接近（左 {left:0.0} dBFS，右 {right:0.0} dBFS），仍按左右耳依次测量。"
-                    : $"双声道采集系统：仅左声道试音时右耳明显更低（左 {left:0.0} dBFS，右 {right:0.0} dBFS），可左右耳同时测量。"
-            };
+                ct.ThrowIfCancellationRequested();
+                using var cap = CaptureHandle.Start(enumerator.GetDevice(inputId));
+                if(cap.Channels<2) throw new InvalidOperationException("当前只有一路采集输入，请选择单耳轮流测试。");
+                await Task.Delay(220,ct);
+                await PlaySamplesAsync(outputId,SweepSignal.ToFloat(tones,side,2),rate,2,false,ct);
+                await Task.Delay(300,ct);
+                var data=cap.StopAndReadChannels();
+                if(data.Take(2).Any(x=>x.Any(v=>Math.Abs(v)>=0.84)))
+                    throw new InvalidOperationException("试音输入过强，已停止。请降低音量。");
+                return (data,cap.SampleRate);
+            }
+            var left=await Record(0);
+            var right=await Record(1);
+            ct.ThrowIfCancellationRequested();
+            if(left.Rate!=right.Rate) return new CaptureTopologyResult { Message="采集格式改变，请重新检查设备。" };
+            return StereoProbe.Analyze(left.Data,right.Data,left.Rate);
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            return new CaptureTopologyResult { Detected = false, Message = ex is InvalidOperationException ? ex.Message : "测量系统识别失败：" + ex.Message };
-        }
-        finally { cap?.Dispose(); }
+        catch (Exception ex) { return new CaptureTopologyResult { Message="左右通道识别失败：" + ex.Message }; }
     }
-
     /// <summary>
     /// 真双声道人工耳系统：同一个已知粉红噪声样本同时送给左右输出通道，采集两个通道后各自做 Welch 分析、校准和独立质量判定。
     /// 不用于单声道系统（那种系统会把同一麦克风复制到两个通道，必须保留左右依次测量）。画质结论来自两路独立的耳塞耦合响应，不是复制。
     /// </summary>
-    public async Task<(MeasurementResult Left, MeasurementResult Right)> MeasureStereoAsync(MeasurementRequest req, CalibrationProfile? calibration, IProgress<string>? progress = null, CancellationToken ct = default, IReadOnlyList<EqBand>? playbackEq = null)
+    public async Task<(MeasurementResult Left, MeasurementResult Right)> MeasureStereoAsync(MeasurementRequest req, CalibrationProfile? calibration, IProgress<string>? progress = null, CancellationToken ct = default, IReadOnlyList<EqBand>? playbackEq = null, CalibrationProfile? rightCalibration = null)
     {
         if (string.IsNullOrEmpty(req.InputDeviceId) || string.IsNullOrEmpty(req.OutputDeviceId)) throw new InvalidOperationException("请先选择输入与输出设备。");
         CaptureHandle? cap = null;
@@ -342,7 +333,7 @@ public sealed class AudioService
             string outName = outDev.FriendlyName, inName = inDev.FriendlyName;
             int outFs = outDev.AudioClient.MixFormat.SampleRate;
             double seconds = Math.Clamp(req.NoiseSeconds, 4.0, 10.0);
-            double ampRms = Math.Clamp(req.Amplitude * 0.26, 0.008, 0.07);
+            double ampRms = Math.Clamp(req.Amplitude * 0.26, 0.0, 0.07);
             var noise = SweepSignal.GeneratePinkNoise(outFs, seconds, 20261216, ampRms);
             var playNoise = playbackEq is { Count: > 0 } ? NormalizePostEqLevel(noise, EqTimeDomain.Apply(noise, playbackEq, outFs)) : noise;
             var both = new float[noise.Length * 2];
@@ -360,7 +351,8 @@ public sealed class AudioService
             var rightRaw = ResponseAnalysis.AnalyzeWelchNoise(data[1], cap.SampleRate, noise, outFs);
             var mode = new MeasurementModeInfo("M2", "双声道同步幅频", "左右耳同时采集 · 粉红噪声 + Welch 平均", true);
             req.Side = ChannelSide.Left; var left = BuildResult(req, mode, leftRaw, data[0], calibration, outFs, outName, inName, cap.SampleRate);
-            req.Side = ChannelSide.Right; var right = BuildResult(req, mode, rightRaw, data[1], calibration, outFs, outName, inName, cap.SampleRate);
+            req.Side = ChannelSide.Right; var right = BuildResult(req, mode, rightRaw, data[1], rightCalibration, outFs, outName, inName, cap.SampleRate);
+            left.IsStereoCapture = right.IsStereoCapture = true;
             return (left, right);
         }
         finally { cap?.Dispose(); }
@@ -394,6 +386,7 @@ public sealed class AudioService
             var result = BuildResult(req, mode, detail.MagnitudeDb, captured, calibration, fs, outName, inName, fs);
             result.PhaseDegrees = detail.PhaseDegrees; result.GroupDelayMs = detail.GroupDelayMs; result.Decay = detail.Decay;
             result.ImpulseResponse = detail.ImpulseResponse; result.ImpulsePeakIndex = detail.ImpulsePeakIndex;
+            result.ImpulseWindow = Services.CsdInput.HannWindow;
             result.WavPath = SaveRawWav(req.Side, captured, fs);
             return result;
         }
@@ -451,6 +444,7 @@ public sealed class AudioService
         result.RawCalibrated = result.RawCalibrated.OrderBy(p => p.Frequency).ToList();
         result.SmoothCalibrated = FrequencyCurve.SmoothFractionalOctave(result.RawCalibrated, 24);
         result.CalibrationName = calibration?.Name ?? "未校准";
+        result.CalibrationSha256 = calibration?.Sha256 ?? "";
         if (captured == null) return;
         var (peak, rms, noise) = AnalyzeCapture(captured, result.CaptureSampleRate);
         result.PeakDb = peak; result.SignalRmsDb = rms; result.NoiseFloorDb = noise; result.SnrDb = Math.Clamp(rms - noise, 0, 120);
@@ -551,7 +545,7 @@ public sealed class AudioService
     {
         try
         {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RLA", "captures");
+            string dir = Path.Combine(AppStorage.Root, "captures");
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, $"raw_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{side}.wav");
             using var fs = File.Create(path); using var w = new BinaryWriter(fs);
