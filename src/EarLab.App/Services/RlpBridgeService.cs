@@ -163,40 +163,47 @@ public static class RlpBridgeService
         _ => EqBandType.Peak
     };
 
-    /// <summary>把 RLA 的当前 EQ 映射成 RLP 20 段 PEQ 可接受的数据，再拼表单 payload。失败时返回中文原因，不发请求。</summary>
-    public static (string? FormBody, string? Error) BuildSaveForm(EarLabSession session, RlpConnectionStatus status, string slotId, string name)
+    /// <summary>本机写入与离线文件共用的 20 段 PEQ 格式。关闭的频段保留位置并填入 RLP 默认值。</summary>
+    internal static (string? PeqJson, string? Error) BuildPeq(IReadOnlyList<EqBand> bands, double preampDb)
     {
-        var all = session.PlaybackBands;
-        if (all.Count == 0 || all.All(b => !b.Enabled)) return (null, "当前没有已启用的 EQ 频段，不能导入。请先完成自动拟合或载入一个方案。");
-        if (all.Count > 20) return (null, $"当前 EQ 有 {all.Count} 段，超过 RLP 的 20 段上限。");
-        foreach (var b in all.Where(b => b.Enabled))
+        if (bands.Count == 0 || bands.All(b => !b.Enabled)) return (null, "当前没有已启用的 EQ 频段，不能导入。请先完成自动拟合或载入一个方案。");
+        if (bands.Count > 20) return (null, $"当前 EQ 有 {bands.Count} 段，超过 RLP 的 20 段上限。");
+        foreach (var b in bands.Where(b => b.Enabled))
         {
             if (b.Type is not (EqBandType.Peak or EqBandType.LowShelf or EqBandType.HighShelf))
                 return (null, $"RLP 的 20 段 PEQ 只接受峰值/低架/高架滤波器；当前方案含「{EqBand.TypeLabel(b.Type)}」。请用「按当前目标重新拟合」生成自动方案后再导入。");
-            if (b.Frequency < 10 || b.Frequency > 20000 || Math.Abs(b.GainDb) > 24 || b.Q < 0.1 || b.Q > 20)
+            if (!double.IsFinite(b.Frequency) || !double.IsFinite(b.GainDb) || !double.IsFinite(b.Q) ||
+                b.Frequency < 10 || b.Frequency > 20000 || Math.Abs(b.GainDb) > 24 || b.Q < 0.1 || b.Q > 20)
                 return (null, "RLP 的频段范围是 10–20000 Hz、增益 ±24 dB、Q 0.1–20；当前方案有频段超出范围，请重新自动拟合后再导入。");
         }
-        if (session.PlaybackPreamp < -24 || session.PlaybackPreamp > 24)
+        if (!double.IsFinite(preampDb) || preampDb < -24 || preampDb > 24)
             return (null, "当前前置增益超出 RLP 的 −24 至 +24 dB 范围，不能安全导入。请重新自动拟合。");
+        var output = new List<RlpPeqBand>(20);
+        for (int i = 0; i < 20; i++)
+        {
+            if (i < bands.Count && bands[i].Enabled)
+            {
+                var b = bands[i];
+                output.Add(new RlpPeqBand { I = i + 1, On = true, Type = b.Type switch { EqBandType.LowShelf => "LS", EqBandType.HighShelf => "HS", _ => "PK" }, Freq = Math.Round(b.Frequency, 3), Gain = Math.Round(b.GainDb, 3), Q = Math.Round(b.Q, 4) });
+            }
+            else
+            {
+                output.Add(new RlpPeqBand { I = i + 1, On = false, Type = "PK", Freq = 1000, Gain = 0, Q = 1.41 });
+            }
+        }
+        var peq = new RlpPeqState { Bypass = 0, Preamp = Math.Round(preampDb, 3), Bands = output };
+        string peqJson = JsonSerializer.Serialize(peq, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        return (peqJson, null);
+    }
+
+    public static (string? FormBody, string? Error) BuildSaveForm(EarLabSession session, RlpConnectionStatus status, string slotId, string name)
+    {
+        var (peqJson, error) = BuildPeq(session.PlaybackBands, session.PlaybackPreamp);
+        if (peqJson == null) return (null, error);
         if (string.IsNullOrWhiteSpace(name)) return (null, "请填写预设名称。");
         name = name.Trim();
         if (name.Length > 64) name = name[..64];
         if (name.Any(c => c < 32 || c == 127)) return (null, "预设名称不能包含控制字符。");
-        var bands = new List<RlpPeqBand>(20);
-        for (int i = 0; i < 20; i++)
-        {
-            if (i < all.Count && all[i].Enabled)
-            {
-                var b = all[i];
-                bands.Add(new RlpPeqBand { I = i + 1, On = true, Type = b.Type switch { EqBandType.LowShelf => "LS", EqBandType.HighShelf => "HS", _ => "PK" }, Freq = Math.Round(b.Frequency, 3), Gain = Math.Round(b.GainDb, 3), Q = Math.Round(b.Q, 4) });
-            }
-            else
-            {
-                bands.Add(new RlpPeqBand { I = i + 1, On = false, Type = "PK", Freq = 1000, Gain = 0, Q = 1.41 });
-            }
-        }
-        var peq = new RlpPeqState { Bypass = 0, Preamp = Math.Round(session.PlaybackPreamp, 3), Bands = bands };
-        string peqJson = JsonSerializer.Serialize(peq, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         bool storeOnly = SupportsStoreOnly(status);
         var fields = new Dictionary<string, string>
         {

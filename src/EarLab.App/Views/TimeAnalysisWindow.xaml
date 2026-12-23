@@ -60,6 +60,17 @@
                 <Border Background="#0F2132" BorderBrush="#2A4D6A" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
                     <StackPanel>
                         <TextBlock x:Name="PhaseInfoText" FontSize="12" Foreground="#C7D8EA" Margin="4,2,4,0" TextWrapping="Wrap"/>
+                        <WrapPanel x:Name="EgdPanel" Margin="4,6" VerticalAlignment="Center">
+                            <TextBlock Text="过剩群延迟纵轴" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="EgdScale" Width="120" Margin="8,0,12,0" SelectedIndex="0" SelectionChanged="EgdScale_Changed">
+                                <ComboBoxItem Content="±3 ms（默认）"/>
+                                <ComboBoxItem Content="±1 ms"/>
+                                <ComboBoxItem Content="±0.5 ms"/>
+                                <ComboBoxItem Content="±0.1 ms"/>
+                                <ComboBoxItem Content="自动"/>
+                            </ComboBox>
+                            <TextBlock x:Name="EgdReading" FontSize="12" Foreground="#79E8D9" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </WrapPanel>
                         <views:TimeDiagnosticPlot x:Name="PhasePlot" Height="192"/>
                         <TextBlock x:Name="ImpulseTitle" FontSize="12" Foreground="#C7D8EA" Margin="4,8,4,0"/>
                         <views:TimeDiagnosticPlot x:Name="ImpulsePlot" Height="142"/>

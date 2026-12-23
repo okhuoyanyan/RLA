@@ -33,6 +33,7 @@ public sealed class MeasurementRequest
 
 public sealed class MeasurementResult
 {
+    public RigProfile? MeasurementRig { get; set; }
     public ChannelSide Side { get; set; }
     public string ModeCode { get; set; } = "M1";
     public string ModeLabel { get; set; } = "";
@@ -128,6 +129,8 @@ public sealed class SealCheckResult
 /// <summary>Device enumeration, WASAPI capture/playback and real measurement orchestration.</summary>
 public sealed class AudioService
 {
+    // 在录音开始前按请求中的输入端点取快照，避免异步等待期间切换设备或档案影响结果。
+    internal Func<string, RigProfile> RigForInput { get; set; } = _ => new();
     private static readonly Regex Prefix = new(@"^(扬声器|耳机|麦克风|线路输入|立体声混音|Speakers|Headphones|Microphone|Line In|Stereo Mix|Headset)\s*[-–—]?\s*", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public List<AudioDeviceInfo> GetRenderDevices() => Enumerate(DataFlow.Render);
@@ -280,11 +283,14 @@ public sealed class AudioService
     public async Task<MeasurementResult> MeasureAsync(MeasurementRequest req, CalibrationProfile? calibration, IProgress<string>? progress = null, CancellationToken ct = default, IReadOnlyList<EqBand>? playbackEq = null)
     {
         if (string.IsNullOrEmpty(req.InputDeviceId) || string.IsNullOrEmpty(req.OutputDeviceId)) throw new InvalidOperationException("请先选择输入与输出设备。");
+        var rig = RigForInput(req.InputDeviceId);
         var mode = DescribeMode(req.OutputDeviceId, req.InputDeviceId, req.ModeOverride);
         progress?.Report(mode.Code == "M1" ? "准备同设备扫频…" : "准备独立时钟幅频测量…");
-        return mode.Code == "M1"
+        var result = mode.Code == "M1"
             ? await MeasureSweepAsync(req, calibration, mode, progress, ct, playbackEq)
             : await MeasureNoiseAsync(req, calibration, mode, progress, ct, playbackEq);
+        result.MeasurementRig = rig;
+        return result;
     }
 
     /// <summary>仅供用户选择双人工耳后调用。左右试音使用相同电平，分别采集两路输入。</summary>
@@ -328,6 +334,7 @@ public sealed class AudioService
     public async Task<(MeasurementResult Left, MeasurementResult Right)> MeasureStereoAsync(MeasurementRequest req, CalibrationProfile? calibration, IProgress<string>? progress = null, CancellationToken ct = default, IReadOnlyList<EqBand>? playbackEq = null, CalibrationProfile? rightCalibration = null)
     {
         if (string.IsNullOrEmpty(req.InputDeviceId) || string.IsNullOrEmpty(req.OutputDeviceId)) throw new InvalidOperationException("请先选择输入与输出设备。");
+        var rig = RigForInput(req.InputDeviceId);
         CaptureHandle? cap = null;
         try
         {
@@ -359,6 +366,7 @@ public sealed class AudioService
             if (leftRaw.Count == 0) left.Warnings.Add(NoiseAlignmentWarning);
             if (rightRaw.Count == 0) right.Warnings.Add(NoiseAlignmentWarning);
             left.IsStereoCapture = right.IsStereoCapture = true;
+            left.MeasurementRig = right.MeasurementRig = rig;
             return (left, right);
         }
         finally { cap?.Dispose(); }

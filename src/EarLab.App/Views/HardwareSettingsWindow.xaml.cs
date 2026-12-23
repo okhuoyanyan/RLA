@@ -57,7 +57,7 @@ public partial class HardwareSettingsWindow : Window
         SelectedInputId = _isSpeakerMode ? _session.Speaker.InputDeviceId : _session.InputDeviceId;
 
         OutputCombo.SelectedItem = outs.FirstOrDefault(d => d.Id == SelectedOutputId) ?? outs.FirstOrDefault();
-        InputCombo.SelectedItem = _session.CaptureDevices.FirstOrDefault(d => d.Id == SelectedInputId) ?? _session.CaptureDevices.FirstOrDefault();
+        InputCombo.SelectedItem = _session.CaptureDevices.FirstOrDefault(d => StringComparer.OrdinalIgnoreCase.Equals(d.Id, SelectedInputId)) ?? _session.CaptureDevices.FirstOrDefault();
 
         if (_isSpeakerMode)
         {
@@ -69,7 +69,16 @@ public partial class HardwareSettingsWindow : Window
         }
         else
         {
-            Height = 460;
+            Height = Math.Min(730, SystemParameters.WorkArea.Height);
+            RigCard.Visibility = Visibility.Visible;
+            RigCombo.ItemsSource = Enum.GetValues<RigKind>().Select(kind => new
+            {
+                Kind = kind, Label = kind == RigKind.Unknown ? "未知" : RigProfile.TypeLabel(kind)
+            }).ToList();
+            RigCombo.DisplayMemberPath = "Label";
+            RigCombo.SelectedValuePath = "Kind";
+            LoadRig();
+            UpdateRigStatus();
         }
 
         _ready = true;
@@ -188,8 +197,64 @@ public partial class HardwareSettingsWindow : Window
     private void InputCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready) return;
+        if (!_isSpeakerMode) LoadRig();
         UpdateMeta();
         UpdateCalibrationStatus();
+    }
+
+    private void LoadRig()
+    {
+        RigHint.Text = InputCombo.SelectedItem is AudioDeviceInfo
+            ? "按输入设备保存，供下次录音使用。类型与单耳或双耳采集无关。不确定时请选择「未知」。"
+            : "未检测到输入设备。此时只能为已有测量补标，无法保存设备档案。";
+        var profile = InputCombo.SelectedItem is AudioDeviceInfo input
+            ? _session.GetRigForInput(input.Id) : new RigProfile();
+        RigCombo.SelectedValue = Enum.IsDefined(profile.Kind) ? profile.Kind : RigKind.Unknown;
+        RigManufacturer.Text = profile.Manufacturer;
+        RigModel.Text = profile.Model;
+        RigPinna.Text = profile.Pinna;
+    }
+
+    private RigProfile ReadRig() => new()
+    {
+        Kind = RigCombo.SelectedValue is RigKind kind ? kind : RigKind.Unknown,
+        Manufacturer = RigManufacturer.Text.Trim(),
+        Model = RigModel.Text.Trim(),
+        Pinna = RigPinna.Text.Trim()
+    };
+
+    private void UpdateRigStatus()
+    {
+        static string Describe(MeasurementResult? m) =>
+            m == null ? "未测量" : m.MeasurementRig?.Description ?? "未标注";
+        static Visibility CanTag(MeasurementResult? m) =>
+            m != null && (m.MeasurementRig?.Kind ?? RigKind.Unknown) == RigKind.Unknown
+                ? Visibility.Visible : Visibility.Collapsed;
+        TagLeft.Visibility = CanTag(_session.Left);
+        TagRight.Visibility = CanTag(_session.Right);
+        RigStatus.Text = $"当前测量　左耳 {Describe(_session.Left)}　右耳 {Describe(_session.Right)}"
+            + (_session.RigConflict ? "\n左右耳人工耳档案不同，请核对测量记录。" : "");
+    }
+
+    private void TagRig_Click(object sender, RoutedEventArgs e)
+    {
+        bool left = sender == TagLeft;
+        var measurement = left ? _session.Left : _session.Right;
+        if (measurement == null) return;
+        var profile = ReadRig();
+        if (profile.Kind == RigKind.Unknown)
+        {
+            RlaDialog.ShowWarning(this, "无法补标", "请先选择测量时实际使用的人工耳类型。");
+            return;
+        }
+        string side = left ? "左耳" : "右耳";
+        string input = string.IsNullOrWhiteSpace(measurement.InputDeviceName) ? "输入名称未记录" : measurement.InputDeviceName;
+        if (!RlaDialog.Confirm(this, $"补标{side}测量",
+            $"{measurement.Timestamp:yyyy-MM-dd HH:mm} · {input}\n确认当时使用的是 {profile.Description}？\n只修改这条测量，确认后立即保存。取消硬件设置不会撤销补标。",
+            "确认补标", "取消")) return;
+        if (!_session.ConfirmMeasurementRig(measurement, profile))
+            RlaDialog.ShowWarning(this, "未补标", "测量记录已变化，请核对后再试。");
+        UpdateRigStatus();
     }
 
     private void WiringCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -261,6 +326,7 @@ public partial class HardwareSettingsWindow : Window
         {
             _session.SelectOutputDevice(SelectedOutputId);
             _session.SelectInputDevice(SelectedInputId);
+            if (InputCombo.SelectedItem is AudioDeviceInfo) _session.SetCurrentRig(ReadRig());
         }
 
         Saved = true;

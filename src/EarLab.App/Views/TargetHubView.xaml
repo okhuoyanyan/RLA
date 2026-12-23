@@ -15,7 +15,7 @@
             </StackPanel>
         </DockPanel>
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,13,0,0">
-            <Button x:Name="ReferenceTabButton" Style="{StaticResource PanelGhostButton}" Content="参考目标 · 56 条" Padding="15,8" Click="ReferenceTab_Click" FontWeight="SemiBold"/>
+            <Button x:Name="ReferenceTabButton" Style="{StaticResource PanelGhostButton}" Content="参考目标" Padding="15,8" Click="ReferenceTab_Click" FontWeight="SemiBold"/>
             <Button x:Name="OpraTabButton" Style="{StaticResource PanelGhostButton}" Content="耳机曲线库 · OPRA 预置" Padding="15,8" Margin="8,0,0,0" Click="OpraTab_Click"/>
         </StackPanel>
 
@@ -34,22 +34,24 @@
                     <ListBox x:Name="RefList" Margin="0,9,0,0" VirtualizingStackPanel.IsVirtualizing="True" ScrollViewer.CanContentScroll="True">
                         <ListBox.ItemTemplate><DataTemplate>
                             <StackPanel Margin="2,2">
-                                <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{Binding Group}" Foreground="{StaticResource TextMuted}" FontSize="10.5" Margin="0,3,0,0"/>
+                                <TextBlock Text="{Binding Target.Name}" Foreground="{StaticResource TextPrimary}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Foreground="{StaticResource TextMuted}" FontSize="10.5" Margin="0,3,0,0" TextWrapping="Wrap"><Run Text="{Binding Target.Group, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Decision.TargetLabel, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Decision.Label, Mode=OneWay}"/></TextBlock>
                             </StackPanel>
                         </DataTemplate></ListBox.ItemTemplate>
                     </ListBox>
                 </DockPanel>
             </Border>
             <Border Grid.Column="2" Style="{StaticResource CardBorder}" Padding="20,17">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                         <WrapPanel>
                             <Border Background="#122B3C" BorderBrush="#24465E" BorderThickness="1" CornerRadius="10" Padding="9,3" Margin="0,0,7,0"><TextBlock x:Name="RefGroupText" Text="入耳参考" FontSize="11" Foreground="{StaticResource AccentBrush}"/></Border>
                             <TextBlock x:Name="RefRigText" Text="" Style="{StaticResource CaptionText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </WrapPanel>
                         <TextBlock x:Name="RefTitleText" FontSize="23" FontWeight="Bold" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="RefDecisionText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,8,0,0"/>
                         <TextBlock x:Name="RefSummaryText" Style="{StaticResource MutedText}" FontSize="13.5" LineHeight="23" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        <StackPanel x:Name="DetailBody">
                         <Border Style="{StaticResource SoftCardBorder}" Padding="14,11" Margin="0,13,0,0">
                             <StackPanel>
                                 <TextBlock Text="适合谁 / 什么时候选它" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
@@ -67,6 +69,7 @@
                         </Border>
                         <TextBlock x:Name="RefSourceText" Style="{StaticResource CaptionText}" Margin="2,8,0,0" TextWrapping="Wrap"/>
                         <Button x:Name="ApplyTargetButton" Style="{StaticResource PrimaryButton}" Content="使用此标准开始自动调音" Padding="20,11" FontSize="14" HorizontalAlignment="Left" Margin="0,13,0,0" Click="ApplyTargetButton_Click"/>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

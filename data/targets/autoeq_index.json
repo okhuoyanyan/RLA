@@ -5,9 +5,9 @@
   "name": "Harman In-Ear 2017-1",
   "group": "入耳",
   "original": "Harman in-ear 2017-1.csv",
-  "rig": "入耳参考",
+  "rig": "711 类 · 入耳参考",
   "note": "Harman In-Ear 2017-1 参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20in-ear%202017-1.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20in-ear%202017-1.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -16,9 +16,9 @@
   "name": "Harman In-Ear 2017-1（无低频增益）",
   "group": "入耳",
   "original": "Harman in-ear 2017-1 without bass.csv",
-  "rig": "入耳参考",
+  "rig": "711 类 · 入耳参考",
   "note": "Harman In-Ear 2017-1 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20in-ear%202017-1%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20in-ear%202017-1%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -27,9 +27,9 @@
   "name": "Harman In-Ear 2017-2",
   "group": "入耳",
   "original": "Harman in-ear 2017-2.csv",
-  "rig": "入耳参考",
+  "rig": "711 类 · 入耳参考",
   "note": "Harman In-Ear 2017-2 参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20in-ear%202017-2.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20in-ear%202017-2.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -38,9 +38,9 @@
   "name": "Harman In-Ear 2017-2（无低频增益）",
   "group": "入耳",
   "original": "Harman in-ear 2017-2 without bass.csv",
-  "rig": "入耳参考",
+  "rig": "711 类 · 入耳参考",
   "note": "Harman In-Ear 2017-2 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20in-ear%202017-2%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20in-ear%202017-2%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -49,9 +49,9 @@
   "name": "Harman In-Ear 2016",
   "group": "入耳",
   "original": "Harman in-ear 2016.csv",
-  "rig": "入耳参考",
+  "rig": "711 类 · 入耳参考",
   "note": "Harman In-Ear 2016 参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20in-ear%202016.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20in-ear%202016.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -60,9 +60,9 @@
   "name": "Harman In-Ear 2016（无低频增益）",
   "group": "入耳",
   "original": "Harman in-ear 2016 without bass.csv",
-  "rig": "入耳参考",
+  "rig": "711 类 · 入耳参考",
   "note": "Harman In-Ear 2016 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20in-ear%202016%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20in-ear%202016%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -71,9 +71,9 @@
   "name": "oratory1990 In-Ear（无低频增益）",
   "group": "入耳",
   "original": "oratory1990 in-ear without bass.csv",
-  "rig": "入耳参考",
+  "rig": "711 类 · 入耳参考",
   "note": "oratory1990 入耳无低频增益参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/oratory1990%20in-ear%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/oratory1990%20in-ear%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -82,9 +82,9 @@
   "name": "AutoEq In-Ear",
   "group": "入耳",
   "original": "AutoEq in-ear.csv",
-  "rig": "入耳参考",
+  "rig": "711 类 · 入耳参考",
   "note": "AutoEq 入耳目标参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/AutoEq%20in-ear.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/AutoEq%20in-ear.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -93,9 +93,9 @@
   "name": "HMS II.3 · AutoEq In-Ear",
   "group": "测量台",
   "original": "HMS II.3 AutoEq in-ear.csv",
-  "rig": "测量台参考",
+  "rig": "HEAD acoustics HMS II.3 专用",
   "note": "HMS II.3 人工头 AutoEq 入耳目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/HMS%20II.3%20AutoEq%20in-ear.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/HMS%20II.3%20AutoEq%20in-ear.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -104,9 +104,9 @@
   "name": "HMS II.3 · Harman IE19（无低频）",
   "group": "测量台",
   "original": "HMS II.3 Harman in-ear 2019 without bass.csv",
-  "rig": "测量台参考",
+  "rig": "HEAD acoustics HMS II.3 专用",
   "note": "HMS II.3 人工头上的 Harman IE 2019 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/HMS%20II.3%20Harman%20in-ear%202019%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/HMS%20II.3%20Harman%20in-ear%202019%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -115,9 +115,9 @@
   "name": "Diffuse Field · 5128",
   "group": "扩散场",
   "original": "Diffuse field 5128.csv",
-  "rig": "扩散场参考",
+  "rig": "B&K 5128 · 扩散场",
   "note": "B&K 5128 扩散场参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Diffuse%20field%205128.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Diffuse%20field%205128.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -126,9 +126,9 @@
   "name": "Diffuse Field · 5128（−1 dB/oct）",
   "group": "扩散场",
   "original": "Diffuse field 5128 -1dB per octave.csv",
-  "rig": "扩散场参考",
+  "rig": "B&K 5128 · 扩散场",
   "note": "5128 扩散场带斜率变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Diffuse%20field%205128%20-1dB%20per%20octave.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Diffuse%20field%205128%20-1dB%20per%20octave.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -137,53 +137,53 @@
   "name": "Diffuse Field · ISO 11904-1",
   "group": "扩散场",
   "original": "Diffuse field ISO 11904-1.csv",
-  "rig": "扩散场参考",
+  "rig": "ISO 11904-1 · 扩散场，非专用偏好目标",
   "note": "ISO 11904-1 扩散场参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Diffuse%20field%20ISO%2011904-1.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Diffuse%20field%20ISO%2011904-1.csv",
   "license": "MIT (AutoEq)"
  },
  {
   "file": "autoeq/jm1_harman_filters.csv",
   "id": "jm-1-harman",
   "name": "JM-1 · Harman Filters",
-  "group": "扩散场",
+  "group": "入耳",
   "original": "JM-1 with Harman filters.csv",
-  "rig": "扩散场参考",
+  "rig": "B&K 5128 · 入耳参考",
   "note": "JM-1 搭配 Harman 滤波器的目标参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/JM-1%20with%20Harman%20filters.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/JM-1%20with%20Harman%20filters.csv",
   "license": "MIT (AutoEq)"
  },
  {
   "file": "autoeq/jm1_harman_treble.csv",
   "id": "jm-1-harman-treble",
   "name": "JM-1 · Harman Treble Filter",
-  "group": "扩散场",
+  "group": "入耳",
   "original": "JM-1 with Harman treble filter.csv",
-  "rig": "扩散场参考",
+  "rig": "B&K 5128 · 入耳参考",
   "note": "JM-1 高频 Harman 滤波变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/JM-1%20with%20Harman%20treble%20filter.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/JM-1%20with%20Harman%20treble%20filter.csv",
   "license": "MIT (AutoEq)"
  },
  {
   "file": "autoeq/lmg_5128_0_6.csv",
   "id": "lmg-5128-06",
   "name": "LMG 5128 · 0.6",
-  "group": "扩散场",
+  "group": "头戴",
   "original": "LMG 5128 0.6.csv",
-  "rig": "扩散场参考",
+  "rig": "B&K 5128 · 头戴参考",
   "note": "LMG 5128 0.6 参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/LMG%205128%200.6.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/LMG%205128%200.6.csv",
   "license": "MIT (AutoEq)"
  },
  {
   "file": "autoeq/lmg_5128_0_6_no_bass.csv",
   "id": "lmg-5128-06-nobass",
   "name": "LMG 5128 · 0.6（无低频增益）",
-  "group": "扩散场",
+  "group": "头戴",
   "original": "LMG 5128 0.6 without bass.csv",
-  "rig": "扩散场参考",
+  "rig": "B&K 5128 · 头戴参考",
   "note": "LMG 5128 0.6 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/LMG%205128%200.6%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/LMG%205128%200.6%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -192,9 +192,9 @@
   "name": "Rtings · AutoEq In-Ear",
   "group": "测量台",
   "original": "Rtings AutoEq in-ear.csv",
-  "rig": "测量台参考",
+  "rig": "RTINGS 专用 · 原测量台版本待核实",
   "note": "Rtings 测量台的 AutoEq 入耳目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Rtings%20AutoEq%20in-ear.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Rtings%20AutoEq%20in-ear.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -203,9 +203,9 @@
   "name": "Rtings · Harman In-Ear 2019",
   "group": "测量台",
   "original": "Rtings Harman in-ear 2019.csv",
-  "rig": "测量台参考",
+  "rig": "RTINGS 专用 · 原测量台版本待核实",
   "note": "Rtings 测量台的 Harman IE 2019 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Rtings%20Harman%20in-ear%202019.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Rtings%20Harman%20in-ear%202019.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -214,9 +214,9 @@
   "name": "Rtings · Harman IE 2019（无低频增益）",
   "group": "测量台",
   "original": "Rtings Harman in-ear 2019 without bass.csv",
-  "rig": "测量台参考",
+  "rig": "RTINGS 专用 · 原测量台版本待核实",
   "note": "Rtings 测量台的 Harman IE 2019 无低频增益目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Rtings%20Harman%20in-ear%202019%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Rtings%20Harman%20in-ear%202019%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -225,9 +225,9 @@
   "name": "Rtings Original",
   "group": "测量台",
   "original": "Rtings original.csv",
-  "rig": "测量台参考",
+  "rig": "RTINGS 专用 · 原测量台版本待核实",
   "note": "Rtings 原始目标参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Rtings%20original.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Rtings%20original.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -236,9 +236,9 @@
   "name": "Rtings Original（含低频增益）",
   "group": "测量台",
   "original": "Rtings original with bass.csv",
-  "rig": "测量台参考",
+  "rig": "RTINGS 专用 · 原测量台版本待核实",
   "note": "Rtings 原始目标带低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Rtings%20original%20with%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Rtings%20original%20with%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -247,9 +247,9 @@
   "name": "Rtings · Harman Over-Ear 2018",
   "group": "头戴",
   "original": "Rtings Harman over-ear 2018.csv",
-  "rig": "头戴参考",
+  "rig": "RTINGS 专用 · 原测量台版本待核实",
   "note": "Rtings 测量台的 Harman 头戴 2018 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Rtings%20Harman%20over-ear%202018.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Rtings%20Harman%20over-ear%202018.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -258,9 +258,9 @@
   "name": "Rtings · Harman OE 2018（无低频增益）",
   "group": "头戴",
   "original": "Rtings Harman over-ear 2018 without bass.csv",
-  "rig": "头戴参考",
+  "rig": "RTINGS 专用 · 原测量台版本待核实",
   "note": "Rtings Harman 头戴目标无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Rtings%20Harman%20over-ear%202018%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Rtings%20Harman%20over-ear%202018%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -269,9 +269,9 @@
   "name": "Rtings · SBAF Serious",
   "group": "头戴",
   "original": "Rtings SBAF-Serious.csv",
-  "rig": "头戴参考",
+  "rig": "RTINGS 专用 · 原测量台版本待核实",
   "note": "SBAF-Serious 头戴目标参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Rtings%20SBAF-Serious.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Rtings%20SBAF-Serious.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -280,9 +280,9 @@
   "name": "Headphone Legacy · AutoEq In-Ear",
   "group": "测量台",
   "original": "Headphone.com Legacy AutoEq in-ear.csv",
-  "rig": "测量台参考",
+  "rig": "Headphone.com Legacy 专用",
   "note": "Headphone.com Legacy 测量台的 AutoEq 入耳目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Headphone.com%20Legacy%20AutoEq%20in-ear.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Headphone.com%20Legacy%20AutoEq%20in-ear.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -291,9 +291,9 @@
   "name": "Headphone Legacy · Harman IE 2019",
   "group": "测量台",
   "original": "Headphone.com Legacy Harman in-ear 2019.csv",
-  "rig": "测量台参考",
+  "rig": "Headphone.com Legacy 专用",
   "note": "Headphone.com Legacy Harman IE 2019 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Headphone.com%20Legacy%20Harman%20in-ear%202019.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Headphone.com%20Legacy%20Harman%20in-ear%202019.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -302,9 +302,9 @@
   "name": "Headphone Legacy · Harman IE19（无低频）",
   "group": "测量台",
   "original": "Headphone.com Legacy Harman in-ear 2019 without bass.csv",
-  "rig": "测量台参考",
+  "rig": "Headphone.com Legacy 专用",
   "note": "Headphone.com Legacy Harman IE 2019 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Headphone.com%20Legacy%20Harman%20in-ear%202019%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Headphone.com%20Legacy%20Harman%20in-ear%202019%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -313,9 +313,9 @@
   "name": "Headphone Legacy · Harman OE 2018",
   "group": "头戴",
   "original": "Headphone.com Legacy Harman over-ear 2018.csv",
-  "rig": "头戴参考",
+  "rig": "Headphone.com Legacy 专用",
   "note": "Headphone.com Legacy Harman 头戴 2018 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Headphone.com%20Legacy%20Harman%20over-ear%202018.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Headphone.com%20Legacy%20Harman%20over-ear%202018.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -324,9 +324,9 @@
   "name": "Headphone Legacy · Harman OE18（无低频）",
   "group": "头戴",
   "original": "Headphone.com Legacy Harman over-ear 2018 without bass.csv",
-  "rig": "头戴参考",
+  "rig": "Headphone.com Legacy 专用",
   "note": "Headphone.com Legacy Harman 头戴 2018 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Headphone.com%20Legacy%20Harman%20over-ear%202018%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Headphone.com%20Legacy%20Harman%20over-ear%202018%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -335,9 +335,9 @@
   "name": "Headphone Legacy · SBAF Serious",
   "group": "头戴",
   "original": "Headphone.com Legacy SBAF-Serious.csv",
-  "rig": "头戴参考",
+  "rig": "Headphone.com Legacy 专用",
   "note": "Headphone.com Legacy SBAF-Serious 头戴目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Headphone.com%20Legacy%20SBAF-Serious.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Headphone.com%20Legacy%20SBAF-Serious.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -346,9 +346,9 @@
   "name": "Headphone Legacy · Original",
   "group": "头戴",
   "original": "Headphone.com Legacy original.csv",
-  "rig": "头戴参考",
+  "rig": "Headphone.com Legacy 专用",
   "note": "Headphone.com Legacy 原始目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Headphone.com%20Legacy%20original.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Headphone.com%20Legacy%20original.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -357,9 +357,9 @@
   "name": "Innerfidelity · AutoEq In-Ear",
   "group": "测量台",
   "original": "Innerfidelity AutoEq in-ear.csv",
-  "rig": "测量台参考",
+  "rig": "InnerFidelity 专用 · 依原测量体系",
   "note": "Innerfidelity 测量台的 AutoEq 入耳目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Innerfidelity%20AutoEq%20in-ear.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Innerfidelity%20AutoEq%20in-ear.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -368,9 +368,9 @@
   "name": "Innerfidelity · Harman IE 2019",
   "group": "测量台",
   "original": "Innerfidelity Harman in-ear 2019.csv",
-  "rig": "测量台参考",
+  "rig": "InnerFidelity 专用 · 依原测量体系",
   "note": "Innerfidelity Harman IE 2019 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Innerfidelity%20Harman%20in-ear%202019.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Innerfidelity%20Harman%20in-ear%202019.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -379,9 +379,9 @@
   "name": "Innerfidelity · Harman IE19（无低频）",
   "group": "测量台",
   "original": "Innerfidelity Harman in-ear 2019 without bass.csv",
-  "rig": "测量台参考",
+  "rig": "InnerFidelity 专用 · 依原测量体系",
   "note": "Innerfidelity Harman IE 2019 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Innerfidelity%20Harman%20in-ear%202019%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Innerfidelity%20Harman%20in-ear%202019%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -390,9 +390,9 @@
   "name": "Innerfidelity · Harman OE 2018",
   "group": "头戴",
   "original": "Innerfidelity Harman over-ear 2018.csv",
-  "rig": "头戴参考",
+  "rig": "InnerFidelity 专用 · 依原测量体系",
   "note": "Innerfidelity Harman 头戴 2018 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Innerfidelity%20Harman%20over-ear%202018.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Innerfidelity%20Harman%20over-ear%202018.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -401,9 +401,9 @@
   "name": "Innerfidelity · Harman OE18（无低频）",
   "group": "头戴",
   "original": "Innerfidelity Harman over-ear 2018 without bass.csv",
-  "rig": "头戴参考",
+  "rig": "InnerFidelity 专用 · 依原测量体系",
   "note": "Innerfidelity Harman 头戴 2018 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Innerfidelity%20Harman%20over-ear%202018%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Innerfidelity%20Harman%20over-ear%202018%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -412,9 +412,9 @@
   "name": "Innerfidelity · SBAF Serious",
   "group": "头戴",
   "original": "Innerfidelity SBAF Serious.csv",
-  "rig": "头戴参考",
+  "rig": "InnerFidelity 专用 · 依原测量体系",
   "note": "Innerfidelity SBAF-Serious 头戴目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Innerfidelity%20SBAF%20Serious.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Innerfidelity%20SBAF%20Serious.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -423,9 +423,9 @@
   "name": "Innerfidelity · 2016",
   "group": "头戴",
   "original": "Innerfidelity 2016.csv",
-  "rig": "头戴参考",
+  "rig": "InnerFidelity 专用 · 依原测量体系",
   "note": "Innerfidelity 2016 目标参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Innerfidelity%202016.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Innerfidelity%202016.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -434,9 +434,9 @@
   "name": "Innerfidelity · 2017",
   "group": "头戴",
   "original": "Innerfidelity 2017.csv",
-  "rig": "头戴参考",
+  "rig": "InnerFidelity 专用 · 依原测量体系",
   "note": "Innerfidelity 2017 目标参考。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Innerfidelity%202017.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Innerfidelity%202017.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -445,9 +445,9 @@
   "name": "Harman Over-Ear 2013",
   "group": "头戴",
   "original": "Harman over-ear 2013.csv",
-  "rig": "头戴参考",
+  "rig": "711 类 · 头戴参考（耳廓及夹具另核）",
   "note": "Harman 头戴 2013 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20over-ear%202013.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20over-ear%202013.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -456,9 +456,9 @@
   "name": "Harman Over-Ear 2013（无低频增益）",
   "group": "头戴",
   "original": "Harman over-ear 2013 without bass.csv",
-  "rig": "头戴参考",
+  "rig": "711 类 · 头戴参考（耳廓及夹具另核）",
   "note": "Harman 头戴 2013 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20over-ear%202013%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20over-ear%202013%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -467,9 +467,9 @@
   "name": "Harman Over-Ear 2015",
   "group": "头戴",
   "original": "Harman over-ear 2015.csv",
-  "rig": "头戴参考",
+  "rig": "711 类 · 头戴参考（耳廓及夹具另核）",
   "note": "Harman 头戴 2015 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20over-ear%202015.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20over-ear%202015.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -478,9 +478,9 @@
   "name": "Harman Over-Ear 2015（无低频增益）",
   "group": "头戴",
   "original": "Harman over-ear 2015 without bass.csv",
-  "rig": "头戴参考",
+  "rig": "711 类 · 头戴参考（耳廓及夹具另核）",
   "note": "Harman 头戴 2015 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20over-ear%202015%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20over-ear%202015%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -489,9 +489,9 @@
   "name": "Harman Over-Ear 2018",
   "group": "头戴",
   "original": "Harman over-ear 2018.csv",
-  "rig": "头戴参考",
+  "rig": "711 类 · 头戴参考（耳廓及夹具另核）",
   "note": "Harman 头戴 2018 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20over-ear%202018.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20over-ear%202018.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -500,9 +500,9 @@
   "name": "Harman Over-Ear 2018（无低频增益）",
   "group": "头戴",
   "original": "Harman over-ear 2018 without bass.csv",
-  "rig": "头戴参考",
+  "rig": "711 类 · 头戴参考（耳廓及夹具另核）",
   "note": "Harman 头戴 2018 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20over-ear%202018%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20over-ear%202018%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -511,9 +511,9 @@
   "name": "Harman In-Room Flat 2013（音箱）",
   "group": "音箱/房间",
   "original": "Harman loudspeaker in-room flat 2013.csv",
-  "rig": "音箱/房间参考",
+  "rig": "房间音箱目标 · 不适用耳机",
   "note": "Harman 房间平直音箱目标，非耳机测量目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/Harman%20loudspeaker%20in-room%20flat%202013.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20loudspeaker%20in-room%20flat%202013.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -522,9 +522,9 @@
   "name": "oratory1990 Optimum HiFi Over-Ear",
   "group": "头戴",
   "original": "oratory1990 optimum hifi over-ear.csv",
-  "rig": "头戴参考",
+  "rig": "711 类 · 头戴参考（耳廓及夹具另核）",
   "note": "oratory1990 头戴首选 HiFi 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/oratory1990%20optimum%20hifi%20over-ear.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/oratory1990%20optimum%20hifi%20over-ear.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -533,9 +533,9 @@
   "name": "crinacle 711 · Harman OE 2018",
   "group": "头戴",
   "original": "crinacle EARS + 711 Harman over-ear 2018.csv",
-  "rig": "头戴参考",
+  "rig": "crinacle EARS + 711 专用夹具",
   "note": "crinacle EARS 耦合 711 的 Harman 头戴 2018 目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/crinacle%20EARS%20%2B%20711%20Harman%20over-ear%202018.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/crinacle%20EARS%20%2B%20711%20Harman%20over-ear%202018.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -544,9 +544,9 @@
   "name": "crinacle 711 · Harman OE18（无低频）",
   "group": "头戴",
   "original": "crinacle EARS + 711 Harman over-ear 2018 without bass.csv",
-  "rig": "头戴参考",
+  "rig": "crinacle EARS + 711 专用夹具",
   "note": "crinacle EARS 耦合 711 的 Harman 头戴 2018 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/crinacle%20EARS%20%2B%20711%20Harman%20over-ear%202018%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/crinacle%20EARS%20%2B%20711%20Harman%20over-ear%202018%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -555,9 +555,9 @@
   "name": "HMS II.3 · Harman OE18（无低频）",
   "group": "测量台",
   "original": "HMS II.3 Harman over-ear 2018 without bass.csv",
-  "rig": "测量台参考",
+  "rig": "HEAD acoustics HMS II.3 专用",
   "note": "HMS II.3 上的 Harman 头戴 2018 无低频增益变体。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/HMS%20II.3%20Harman%20over-ear%202018%20without%20bass.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/HMS%20II.3%20Harman%20over-ear%202018%20without%20bass.csv",
   "license": "MIT (AutoEq)"
  },
  {
@@ -566,9 +566,9 @@
   "name": "Flat · 0 dB 基线",
   "group": "参考",
   "original": "zero.csv",
-  "rig": "参考参考",
+  "rig": "理论 0 dB · 诊断基线",
   "note": "全频 0 dB 平直参考，不代表任何具体人工耳/耳机的听感目标。",
-  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/zero.csv",
+  "sourceUrl": "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/zero.csv",
   "license": "MIT (AutoEq)"
  }
 ]

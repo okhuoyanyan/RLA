@@ -58,7 +58,8 @@ public sealed class TargetCurve
     public string Source { get; set; } = "";
     public string SourceUrl { get; set; } = "";
     public string License { get; set; } = "";
-    public string Rig { get; set; } = "IEC 60318-4 / 711 类";
+    [JsonIgnore] public bool VerifiedSource { get; init; }
+    public string Rig { get; set; } = "测量体系待核实";
     public string Note { get; set; } = "";
     /// <summary>面向普通用户的定位、听感预期和适用提醒；旧数据缺失时为空，由 UI 提供后备文案。</summary>
     [JsonIgnore] public string Group { get; set; } = "参考";

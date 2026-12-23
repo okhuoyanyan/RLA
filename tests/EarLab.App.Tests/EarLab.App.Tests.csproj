@@ -12,5 +12,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" PrivateAssets="all" />
     <ProjectReference Include="../../src/EarLab.App/EarLab.App.csproj" />
     <Using Include="Xunit" />
+    <Compile Include="../../src/RlpImporter/LocalRlp*.cs" Link="RlpImporter/%(Filename)%(Extension)" />
+    <Compile Include="../../src/RlpImporter/PlayerLocator.cs" Link="RlpImporter/PlayerLocator.cs" />
   </ItemGroup>
 </Project>

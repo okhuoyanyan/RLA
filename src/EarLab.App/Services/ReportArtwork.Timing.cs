@@ -11,13 +11,11 @@ internal sealed partial class ReportArtwork
     {
         Rule(48, y+9, 852, y+9);
         Text("时域", 48, y+24, 30, White, true);
-        Text("过剩群延迟  /  ms", 133, y+34, 20, Muted);
+        Text("过剩群延迟    " + t.ScaleLabel, 133, y+34, 20, Muted, false, 460);
 
         const double left = 115, right = 831;
         double top = y+88, bottom = y+240;
-        double half = Math.Max(.05, t.Traces.Max(trace => trace.Deviation) * .55);
-        double unit = Math.Pow(10, Math.Floor(Math.Log10(half)));
-        double step = Math.Ceiling(half / unit) * unit;
+        double step = t.Extent / 2;
         double X(double hz) => left + (right-left)*Math.Log10(hz/100)/2;
         double Y(double ms) => (top+bottom)/2 - ms*(bottom-top)/(4*step);
         Point Project(DelaySample p) => new(X(p.Hz), Y(p.Milliseconds!.Value));
@@ -46,11 +44,12 @@ internal sealed partial class ReportArtwork
             Text(trace.Label, x+56, y+31, 22, White);
             foreach (var run in trace.Runs)
                 dc.DrawGeometry(null, pen, Path(run.Select(Project)));
-            if (trace.Deviation >= .005)
+            if (trace.Deviation >= .005 && !trace.Curve.AtEdge)
                 dc.DrawEllipse(Ink("#0E1D2B"), new Pen(Ink(color), 2.5), Project(trace.Peak), 4, 4);
         }
 
-        Text(t.Summary, 48, y+294, 23, White, true, 804);
-        Text("曲线离零线越远，表示相对中频的偏离越大，数据不足处留空。", 48, y+341, 20, Muted, false, 804);
+        Text(t.Distribution, 48, y+276, 19, White, false, 804);
+        Text(t.Summary, 48, y+308, 21, White, true, 804);
+        Text("相对中频，缺测处留空。频段边缘易受分析窗影响，纵轴仅表示显示范围。", 48, y+344, 19, Muted, false, 804);
     }
 }

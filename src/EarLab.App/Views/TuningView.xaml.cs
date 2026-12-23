@@ -74,6 +74,7 @@ public partial class TuningView : UserControl
         _subscribed = true;
         _session.EqChanged += OnExternalEqChanged;
         _session.MeasurementsChanged += OnMeasurementsChanged;
+        _session.MeasurementSystemChanged += OnMeasurementsChanged;
         _session.SavedVersionChanged += OnSavedVersionChanged;
         _session.CalibrationChanged += OnCalibrationChanged;
         _session.Player.StateChanged += OnPlayerStateChanged;
@@ -85,13 +86,14 @@ public partial class TuningView : UserControl
         if (!_subscribed) return; _subscribed = false;
         _session.EqChanged -= OnExternalEqChanged;
         _session.MeasurementsChanged -= OnMeasurementsChanged;
+        _session.MeasurementSystemChanged -= OnMeasurementsChanged;
         _session.SavedVersionChanged -= OnSavedVersionChanged;
         _session.CalibrationChanged -= OnCalibrationChanged;
         _session.Player.StateChanged -= OnPlayerStateChanged;
     }
 
     private void OnExternalEqChanged() { if (_suppressSessionEvent) return; Dispatcher.Invoke(() => { if (!_busy) ReloadFromSession(); }); }
-    private void OnMeasurementsChanged() => Dispatcher.Invoke(UpdateAll);
+    private void OnMeasurementsChanged() => Dispatcher.Invoke(() => { SyncTargets(); UpdateAll(); });
     private void OnSavedVersionChanged() => Dispatcher.Invoke(UpdateSavedText);
     private void OnCalibrationChanged() => Dispatcher.Invoke(UpdateAll);
     private void OnPlayerStateChanged() => Dispatcher.BeginInvoke(UpdateSavedText);
@@ -113,6 +115,9 @@ public partial class TuningView : UserControl
         try
         {
             var t = _session.ActiveTarget;
+            TargetHubView.ShowCompatibility(_session, t, RigDecisionText);
+            AutoFitButton.IsEnabled = !_busy && t != null && RigCompatibility.Evaluate(_session, t).CanAutoFit &&
+                (GuidedAutoRunner.IsUsable(_session.Left) || GuidedAutoRunner.IsUsable(_session.Right));
             TargetPickerButton.Content = t == null ? "选择调音目标…" : $"{t.Name}  ▾";
             TargetPickerButton.ToolTip = t == null ? "打开调音目标中心" : $"当前：{t.Group} · {t.Name}\n点击查看详细介绍或更换标准 / 耳机曲线库。";
         }
@@ -253,6 +258,7 @@ public partial class TuningView : UserControl
         var measured = _session.GetAveragedCurve();
         var mNorm = measured != null ? FrequencyCurve.NormalizeAt(measured) : null;
         var target = _session.ActiveTarget;
+        if (target != null && RigCompatibility.Evaluate(_session, target) is { CanAutoFit: false, CanExplore: false }) target = null;
         var tNorm = target != null ? FrequencyCurve.NormalizeAt(target.Points) : null;
         var models = _bands.Where(b => b.Enabled).Select(b => b.ToModel()).ToList();
         var effect = EqMath.EffectCurve(models, 48000, 480);
@@ -284,6 +290,12 @@ public partial class TuningView : UserControl
     private void UpdateResidual()
     {
         var measured = _session.GetAveragedCurve(); var target = _session.ActiveTarget;
+        if (target != null && !RigCompatibility.Evaluate(_session, target).CanAutoFit)
+        {
+            ResidualText.Text = "测量与目标尚未确认兼容，暂停计算贴合度。可继续手动调整频段。";
+            ResidualText.Foreground = Brushes.Gold;
+            return;
+        }
         if (measured == null || target == null)
         {
             ResidualText.Text = target == null ? "残差：没有可用目标曲线。" : "残差：先到测量页测一条曲线，才可计算与目标的贴合度；仍可手动/载入 OPRA 预置试听。";
@@ -344,7 +356,8 @@ public partial class TuningView : UserControl
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        AutoFitButton.IsEnabled = !busy; AddBandButton.IsEnabled = !busy && _bands.Count < 20; ClearButton.IsEnabled = !busy;
+        SyncTargets();
+        AddBandButton.IsEnabled = !busy && _bands.Count < 20; ClearButton.IsEnabled = !busy;
         AutoPreampButton.IsEnabled = !busy; PreampBox.IsEnabled = !busy;
         SaveVersionButton.IsEnabled = !busy;
         CompareAbButton.IsEnabled = !busy && _session.SavedVersion != null && _session.Player.GetState().ReferenceAvailable;
@@ -360,10 +373,12 @@ public partial class TuningView : UserControl
         if (usableResults.Count == 0) { TuneStatusText.Text = "还没有可用的实测曲线：请先完成至少一边质量合格的测量，或载入 OPRA 预置试听。"; TuneStatusText.Foreground = (Brush)FindResource("GoldBrush"); return; }
         var target = _session.ActiveTarget;
         if (target == null) { TuneStatusText.Text = "没有可用目标曲线。"; TuneStatusText.Foreground = (Brush)FindResource("RedBrush"); return; }
+        var decision = RigCompatibility.Evaluate(_session, target);
+        if (!decision.CanAutoFit) { TuneStatusText.Text = decision.Reason; TuneStatusText.Foreground = Brushes.Gold; return; }
         int n = FitBandsCombo.SelectedItem is FitChoice fc ? fc.Bands : 20;
         _session.SetFitBands(n);
         SetBusy(true);
-        TuneStatusText.Text = $"正在拟合并做加 EQ 实测校验（{n} 段，最多 3 轮）…"; TuneStatusText.Foreground = (Brush)FindResource("TextSecondary");
+        TuneStatusText.Text = $"正在按实测曲线拟合 EQ（{n} 段）…"; TuneStatusText.Foreground = (Brush)FindResource("TextSecondary");
         try
         {
             var outcome = await GuidedAutoRunner.FitWithDefaultsAsync(_session, CancellationToken.None, msg => Dispatcher.Invoke(() => TuneStatusText.Text = msg));
@@ -373,20 +388,12 @@ public partial class TuningView : UserControl
             }
             else
             {
-                _suppressSessionEvent = true;
-                try { ReloadFromSession(); } finally { _suppressSessionEvent = false; }
-                var v = _session.Verification;
-                if (v != null)
-                {
-                    TuneStatusText.Text = v.Converged
-                        ? $"实测校验通过：{v.UsedBands} 段 · 拟合前 {v.BeforeRmsDb:0.00} dB → 实测后 {v.VerifiedRmsDb:0.00} dB（容差 ≤{v.ToleranceDb:0.0} dB）· {v.Rounds} 轮。"
-                        : $"已保留最佳方案：{v.UsedBands} 段 · 实测后 {v.VerifiedRmsDb:0.00} dB，仍高于 {v.ToleranceDb:0.0} dB（{v.Rounds} 轮）。";
-                    TuneStatusText.Foreground = (Brush)FindResource(v.Converged ? "GreenBrush" : "GoldBrush");
-                }
+                TuneStatusText.Text = _session.StatusMessage;
+                TuneStatusText.Foreground = (Brush)FindResource("GreenBrush");
             }
         }
         catch (Exception ex) { TuneStatusText.Text = "自动调音失败：" + ex.Message; TuneStatusText.Foreground = (Brush)FindResource("RedBrush"); }
-        finally { SetBusy(false); }
+        finally { SetBusy(false); ReloadFromSession(); }
     }
 
     private void AddBandButton_Click(object sender, RoutedEventArgs e)
@@ -505,6 +512,20 @@ public partial class TuningView : UserControl
             TuneStatusText.Text = "已导出曲线 CSV：" + dlg.FileName; TuneStatusText.Foreground = (Brush)FindResource("GreenBrush");
         }
         catch (Exception ex) { TuneStatusText.Text = "导出失败：" + ex.Message; TuneStatusText.Foreground = (Brush)FindResource("RedBrush"); }
+    }
+
+    private void RlpMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || ImportRlpButton.ContextMenu is not { } menu) return;
+        menu.PlacementTarget = ImportRlpButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void ExportRlpFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        RlpExport.ShowHeadphone(Window.GetWindow(this), _session);
     }
 
     private void ImportRlpButton_Click(object sender, RoutedEventArgs e)

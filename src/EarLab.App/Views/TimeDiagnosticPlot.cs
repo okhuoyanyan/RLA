@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using EarLab.App.Services;
 using EarLab.Dsp;
 
 namespace EarLab.App.Views;
@@ -11,9 +12,11 @@ public sealed class TimeDiagnosticPlot : FrameworkElement
     private (double X, double? Y)[] _points = [];
     private bool _wave;
     private bool _angle;
+    private double? _excessExtent;
 
     public void PhaseAngle(IEnumerable<PhaseAngleSample> data)
     {
+        _excessExtent = null;
         _wave = false;
         _angle = true;
         _points = data.Where(p => p.Hz is >= 100 and <= 10000)
@@ -25,14 +28,25 @@ public sealed class TimeDiagnosticPlot : FrameworkElement
 
     public void Delay(IEnumerable<DelaySample> data)
     {
+        _excessExtent = null;
         _angle = _wave = false;
         _points = data.Where(p => p.Hz is >= 100 and <= 10000)
             .Select(p => (p.Hz, p.Milliseconds)).ToArray();
         InvalidateVisual();
     }
 
+    internal void ExcessDelay(ExcessDelayCurve curve, double extent)
+    {
+        _angle = _wave = false;
+        _excessExtent = extent;
+        _points = curve.Runs.SelectMany(run => run.Append(new DelaySample(0, null)))
+            .Select(p => (p.Hz, p.Milliseconds)).ToArray();
+        InvalidateVisual();
+    }
+
     public void Impulse(IReadOnlyList<double> samples, int origin, int rate)
     {
+        _excessExtent = null;
         _angle = false;
         _wave = true;
         int start = Math.Max(0, origin - rate / 1000);
@@ -61,7 +75,7 @@ public sealed class TimeDiagnosticPlot : FrameworkElement
             Label("缺少有效数据", ActualWidth/2, ActualHeight/2);
             return;
         }
-        double extent = _angle ? 180 : _wave ? 1 : Math.Max(.02,
+        double extent = _angle ? 180 : _wave ? 1 : _excessExtent ?? Math.Max(.02,
             _points.Where(p => p.Y is double value && double.IsFinite(value)).Max(p => Math.Abs(p.Y!.Value)));
         double X(double x) => 56 + width * (_wave ? (x+1)/6 : Math.Log10(x/100)/2);
         double Y(double y) => 12 + height * (1-y/extent)/2;
@@ -92,6 +106,8 @@ public sealed class TimeDiagnosticPlot : FrameworkElement
                 connected = true;
             }
         }
+        if (_excessExtent.HasValue) dc.PushClip(new RectangleGeometry(new Rect(56,12,width,height)));
         dc.DrawGeometry(null, new Pen(_wave ? Brushes.LightSkyBlue : _angle ? Brushes.Gold : Brushes.Turquoise,1.5), path);
+        if (_excessExtent.HasValue) dc.Pop();
     }
 }

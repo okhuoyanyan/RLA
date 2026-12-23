@@ -41,6 +41,19 @@ public sealed partial class EarLabSession
         SyncAudioEnginesEq();
     }
 
+    // 旧项目没有独立的拟合来源。只在记录表明做过目标拟合时使用当时保存的目标。
+    private string LegacyFittedName(string id, string recordedName, string source, AutoTuneVerification? verification)
+    {
+        if (verification != null)
+            return Targets.FirstOrDefault(t => t.Id == verification.TargetId)?.Name ?? verification.TargetName ?? "";
+        if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(source)) return "";
+        if (!(source.StartsWith("实时听感", StringComparison.Ordinal) ||
+              source.StartsWith("自动调音", StringComparison.Ordinal) ||
+              source.StartsWith("自动拟合", StringComparison.Ordinal) ||
+              source.StartsWith("一键自动", StringComparison.Ordinal))) return "";
+        return Targets.FirstOrDefault(t => t.Id == id)?.Name ?? recordedName ?? "";
+    }
+
     private void ResetPresets(bool single = false)
     {
         SingleSideComplete = single;
@@ -49,6 +62,7 @@ public sealed partial class EarLabSession
         ChannelBalanceDb = CurrentPreampDb = 0;
         StereoMatchEnabled = false;
         CurrentEqSource = "原声";
+        FittedTargetName = "";
         ToneSliderGains = new(); SavedVersion = null; Verification = null;
         ActiveAbcdSlot = 0;
         AbcdSlots = new();

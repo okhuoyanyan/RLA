@@ -14,7 +14,7 @@ public sealed class ReportIsolationTests
         foreach (var side in new[]{ChannelSide.Left,ChannelSide.Right})
         {
             var m = new MeasurementResult
-            {
+            { MeasurementRig=new() { Kind=RigKind.Iec711 },
                 ModeCode="M1", Side=side, Quality="Good", HasSignal=true, CaptureSampleRate=48000,
                 RawUncalibrated=FrequencyCurve.CreateLogGrid().Select(f=>new CurvePoint(f,0)).ToList()
             };
@@ -42,7 +42,7 @@ public sealed class ReportIsolationTests
     [Fact]
     public void LegacyHannOnlyCorrectsIdentifiedCapturesAndPreservesInput()
     {
-        var m = new MeasurementResult { ModeCode="M1", CaptureSampleRate=48000, ImpulsePeakIndex=1440,
+        var m = new MeasurementResult { MeasurementRig=new() { Kind=RigKind.Iec711 }, ModeCode="M1", CaptureSampleRate=48000, ImpulsePeakIndex=1440,
             ImpulseResponse=Enumerable.Range(0,5760)
                 .Select(i=>(i==1440 ? 1 : .01)*(.5-.5*Math.Cos(2*Math.PI*i/5759))).ToList() };
         var original=m.ImpulseResponse.ToArray();
@@ -65,7 +65,7 @@ public sealed class ReportIsolationTests
             {
                 using var session = new EarLabSession(System.IO.Directory.CreateTempSubdirectory("RLA-png-").FullName);
                 session.NewProject("A & <B>");
-                var m=new MeasurementResult { Side=ChannelSide.Left,HasSignal=true,Quality="Good",
+                var m=new MeasurementResult { MeasurementRig=new() { Kind=RigKind.Iec711 }, Side=ChannelSide.Left,HasSignal=true,Quality="Good",
                     RawUncalibrated=FrequencyCurve.CreateLogGrid().Select(f=>new CurvePoint(f,0)).ToList() };
                 session.SetMeasurement(m);
                 m.RawCalibrated=m.RawUncalibrated;

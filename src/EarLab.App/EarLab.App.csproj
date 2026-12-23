@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>RLA</AssemblyName>
     <RootNamespace>EarLab.App</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <ApplicationTitle>RLA · 声学工作台</ApplicationTitle>
     <ApplicationIcon>Assets\RLA.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
@@ -47,11 +47,12 @@
   </ItemGroup>
 
   <PropertyGroup Condition="'$(RlaPreview)' == 'true'">
-    <Version>1.1.0-preview.6</Version>
+    <Version>1.1.1-preview.3</Version>
     <DefineConstants>$(DefineConstants);RLA_PREVIEW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <!-- Windows 启动助手和加载驱动时需要真实文件路径。 -->
     <Content Update="..\..\driver\**\*" ExcludeFromSingleFile="true" />
   </ItemGroup>
+  <Import Project="..\RlpImporter\Importer.targets" />
 </Project>

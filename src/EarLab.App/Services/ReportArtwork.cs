@@ -99,7 +99,8 @@ internal sealed partial class ReportArtwork(DrawingContext dc)
         Text("耳 机 检 测 报 告",190,42,20,Muted,true);
         if (s.Model.Length > 17)
             dc.DrawRectangle(Fade("#FC102135","#64102135"),null,new Rect(36,95,832,98));
-        Text(s.Model,44,92,71,White,true,s.Model.Length > 17 ? 804 : 548);
+        Text(s.Model,44,84,71,White,true,s.Model.Length > 17 ? 804 : 548);
+        if (s.HasAny) Text(s.RigLine,48,180,19,Muted,false,585);
         if (!s.HasAny)
         {
             Text("暂无可比较的原机测量",48,440,28,Muted);
@@ -156,7 +157,7 @@ internal sealed partial class ReportArtwork(DrawingContext dc)
         {
             Overview(s);
             Text(s.Evidence?.CloseCount>1 ? "听感取向依据相近参考的共同特征。虚线为第一条参考。" :
-                s.TargetCurve==null ? s.Conditions : "图中虚线为最接近的参考，实线为未调音的测量结果。",48,756,21,Muted);
+                s.TargetCurve==null ? s.Conditions : "虚线为图示参考，实线为未调音的测量结果。",48,756,21,Muted);
         }
         else if (page==1)
         {

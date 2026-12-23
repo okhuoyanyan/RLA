@@ -18,16 +18,12 @@ public partial class RlpImportWindow : Window
     {
         _session = session;
         InitializeComponent();
-        NameBox.Text = DefaultName();
+        if (session.ActiveSpeakerBridgeSlot < 0)
+            session.PendingFits.GetValueOrDefault(session.AbcdSlots[session.ActiveAbcdSlot])?.Invoke();
+        NameBox.Text = session.ActiveSpeakerBridgeSlot >= 0
+            ? RlpExport.SpeakerName(session.Speaker)
+            : RlpExport.HeadphoneName(session);
         Loaded += async (_, _) => await RefreshAsync();
-    }
-
-    private string DefaultName()
-    {
-        string hp = string.IsNullOrWhiteSpace(_session.HeadphoneName) ? "我的耳机" : _session.HeadphoneName.Trim();
-        string name = "RLA · " + hp;
-        if (name.Length > 64) name = name[..64];
-        return name;
     }
 
     private async Task RefreshAsync()

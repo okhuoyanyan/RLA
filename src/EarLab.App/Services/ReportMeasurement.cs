@@ -55,12 +55,13 @@ internal sealed record ReportMeasurement(MeasurementResult Source, List<CurvePoi
         return true;
     }
 
-    public bool Compatible(ReportMeasurement other)
+    public bool Compatible(ReportMeasurement other) => SameSetup(Source,other.Source);
+
+    internal static bool SameSetup(MeasurementResult a, MeasurementResult b)
     {
-        var a = Source;
-        var b = other.Source;
         return a.ModeCode == b.ModeCode && a.AnalysisMethod == b.AnalysisMethod && a.IsStereoCapture == b.IsStereoCapture &&
-            a.InputDeviceId == b.InputDeviceId && a.OutputDeviceId == b.OutputDeviceId &&
+            StringComparer.OrdinalIgnoreCase.Equals(a.InputDeviceId,b.InputDeviceId) && a.OutputDeviceId == b.OutputDeviceId &&
+            (a.MeasurementRig ?? new RigProfile()) == (b.MeasurementRig ?? new RigProfile()) &&
             a.CaptureSampleRate == b.CaptureSampleRate && a.OutputSampleRate == b.OutputSampleRate &&
             (a.IsStereoCapture || a.CalibrationName == b.CalibrationName &&
                 string.Equals(a.CalibrationSha256,b.CalibrationSha256,StringComparison.OrdinalIgnoreCase));

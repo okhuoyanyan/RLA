@@ -13,11 +13,11 @@
         <DockPanel Grid.Row="0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="当前调音目标" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                <Button x:Name="TargetPickerButton" Style="{StaticResource PanelGhostButton}" Content="选择调音目标…" MinWidth="290" MaxWidth="390" ToolTip="打开调音目标中心：查看 56 条参考标准的详情，或进入合并的 OPRA 耳机曲线库。" Click="TargetPickerButton_Click"/>
+                <Button x:Name="TargetPickerButton" Style="{StaticResource PanelGhostButton}" Content="选择调音目标…" MinWidth="290" MaxWidth="390" ToolTip="打开调音目标中心：查看参考标准的详情，或进入合并的 OPRA 耳机曲线库。" Click="TargetPickerButton_Click"/>
             </StackPanel>
             <StackPanel>
                 <TextBlock Text="EQ 工作台" Style="{StaticResource PageTitle}"/>
-                <TextBlock Text="专业 20 段 PEQ 精修：可手动改频段；听感配方请回主「耳机工作台」。试听、实测校验、导出 RLP / APO / CSV 都在这里。" Style="{StaticResource PageSubtitle}" Margin="0,5,0,0"/>
+                <TextBlock x:Name="RigDecisionText" TextWrapping="Wrap" FontSize="12" Margin="0,5,0,0"/>
             </StackPanel>
         </DockPanel>
         <Grid Grid.Row="1" Margin="0,12,0,0">
@@ -141,7 +141,14 @@
                         <UniformGrid Columns="2" HorizontalAlignment="Stretch">
                             <Button x:Name="ExportApoButton" Style="{StaticResource PanelGhostButton}" Content="导出 APO 配置…" Height="32" Margin="0,0,4,6" Click="ExportApoButton_Click"/>
                             <Button x:Name="ExportCsvButton" Style="{StaticResource PanelGhostButton}" Content="导出曲线 CSV…" Height="32" Margin="4,0,0,6" Click="ExportCsvButton_Click"/>
-                            <Button x:Name="ImportRlpButton" Style="{StaticResource PanelGhostButton}" Content="发送到 RLP 槽位…" Height="32" Margin="0,0,4,0" Click="ImportRlpButton_Click" ToolTip="RLP 播放器同时在运行时，把当前调音写入它的一个 EQ 槽位并载入当前配置组；不修改 RLP 项目。"/>
+                            <Button x:Name="ImportRlpButton" Style="{StaticResource PanelGhostButton}" Content="导出到 RLPlayer ▾" Height="32" Margin="0,0,4,0" Click="RlpMenu_Click" ToolTip="写入本机播放器或导出独立的 EQ 导入文件">
+                                <Button.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="写入本机 RLP 16 组 EQ…" Click="ImportRlpButton_Click"/>
+                                        <MenuItem Header="导出 RLP 调音文件（.exe）…" Click="ExportRlpFile_Click" ToolTip="无需启动播放器，可复制到另一台电脑导入 EQ"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
                             <Button x:Name="ImportReportButton" Style="{StaticResource PanelGhostButton}" Content="查看检测报告…" Height="32" Margin="4,0,0,0" Click="ImportReportButton_Click" ToolTip="打开基于耳机实测曲线生成的客观检测测评报告（非拟合后曲线）。"/>
                         </UniformGrid>
                         <TextBlock x:Name="TuneStatusText" Text="" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="2,6,2,0"/>

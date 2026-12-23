@@ -96,7 +96,7 @@ public partial class HomeView : UserControl
         if (_session.PendingTargetFit)
         {
             _session.PendingTargetFit = false;
-            ApplyFastToneOrTargetFit(_session.StereoMatchEnabled, false);
+            if (CanFitTarget) ApplyFastToneOrTargetFit(_session.StereoMatchEnabled, false);
         }
     }
 
@@ -182,7 +182,7 @@ public partial class HomeView : UserControl
         {
             LoudnessMatchCheck.IsChecked = _session.Settings.LoudnessMatchAbcd;
             StereoMatchCheck.IsChecked = _session.StereoMatchEnabled;
-            StereoMatchCheck.IsEnabled = !_busy && _session.ActiveTarget != null && GuidedAutoRunner.IsUsable(_session.Left) && GuidedAutoRunner.IsUsable(_session.Right);
+            StereoMatchCheck.IsEnabled = !_busy && (_session.StereoMatchEnabled || CanFitTarget) && GuidedAutoRunner.IsUsable(_session.Left) && GuidedAutoRunner.IsUsable(_session.Right);
         }
         finally { _syncingControls = false; }
 
@@ -204,9 +204,14 @@ public partial class HomeView : UserControl
         RedoButton.IsEnabled = !_busy && _session.CanRedo;
     }
 
+    private bool CanFitTarget => _session.ActiveTarget is { } target &&
+        RigCompatibility.Evaluate(_session, target).CanAutoFit &&
+        (GuidedAutoRunner.IsUsable(_session.Left) || GuidedAutoRunner.IsUsable(_session.Right));
+
     private void SyncTargets()
     {
         var t = _session.ActiveTarget;
+        TargetHubView.ShowCompatibility(_session, t, RigDecisionText);
         TargetPickerButton.Content = t == null ? (_session.TargetId.Length == 0 ? "无 · 选择目标曲线  ▾" : "曲线不可用  ▾") : $"{t.Name}  ▾";
         TargetPickerButton.ToolTip = t == null
             ? "打开调音目标中心，查看每条参考标准的详细介绍或进入 OPRA 耳机曲线库。"
@@ -265,6 +270,7 @@ public partial class HomeView : UserControl
         var leftOk = GuidedAutoRunner.IsUsable(_session.Left);
         var rightOk = GuidedAutoRunner.IsUsable(_session.Right);
         var target = _session.ActiveTarget;
+        if (target != null && RigCompatibility.Evaluate(_session, target) is { CanAutoFit: false, CanExplore: false }) target = null;
         bool hasAny = leftOk || rightOk;
         bool hasSliderOffset = _toneSliderValues.Values.Any(v => Math.Abs(v) >= 0.05);
         var enabled = _session.CurrentBands.Where(b => b.Enabled).ToList();
@@ -362,7 +368,7 @@ public partial class HomeView : UserControl
         StopCaptureButton.Visibility = _busy ? Visibility.Visible : Visibility.Collapsed;
         StopCaptureButton.IsEnabled = _cts?.IsCancellationRequested == false;
         RemoveTargetButton.IsEnabled = !_busy && _session.TargetId.Length > 0;
-        RefitButton.IsEnabled = !_busy && _session.ActiveTarget != null;
+        RefitButton.IsEnabled = !_busy && CanFitTarget;
         if (_busy)
         {
             InstructionText.Text = _progressText.Contains("识别", StringComparison.Ordinal) ? "正在识别测量系统…" : "正在处理，请稍候…";
@@ -553,9 +559,14 @@ public partial class HomeView : UserControl
         try
         {
             var left = _session.Left!;
-            if (left.OutputDeviceId != _session.OutputDeviceId || left.InputDeviceId != _session.InputDeviceId)
+            if (left.OutputDeviceId != _session.OutputDeviceId || !StringComparer.OrdinalIgnoreCase.Equals(left.InputDeviceId,_session.InputDeviceId))
             {
                 _error = "设备已改变。请在硬件设置中选回测左耳的设备，或先保留左耳再重新测量。";
+                return;
+            }
+            if ((left.MeasurementRig ?? new RigProfile()) != _session.CurrentRig)
+            {
+                _error = "人工耳档案已改变，请确认测左耳时的档案，再继续测右耳。";
                 return;
             }
             var outcome = await GuidedAutoRunner.MeasureSideAsync(_session, ChannelSide.Right, SetProgress, _cts!.Token);
@@ -664,9 +675,9 @@ public partial class HomeView : UserControl
             _syncingControls = true; StereoMatchCheck.IsChecked = false; _syncingControls = false;
             return;
         }
-        if (_session.ActiveTarget == null)
+        if (!CanFitTarget)
         {
-            SetExportStatus("请先选择目标曲线。", true);
+            SetExportStatus("请先选择与实测人工耳兼容的目标曲线。", true);
             _syncingControls = true; StereoMatchCheck.IsChecked = false; _syncingControls = false;
             return;
         }
@@ -690,7 +701,7 @@ public partial class HomeView : UserControl
     {
         if (_busy) return;
         _error = null; _lastFit = null;
-        if (_session.ActiveTarget != null) ApplyFastToneOrTargetFit(_session.StereoMatchEnabled, true);
+        if (CanFitTarget) ApplyFastToneOrTargetFit(_session.StereoMatchEnabled, true);
     }
 
     private void ExportMenuButton_Click(object sender, RoutedEventArgs e)
@@ -759,6 +770,12 @@ public partial class HomeView : UserControl
             SetExportStatus("已导出曲线 CSV：" + dlg.FileName);
         }
         catch (Exception ex) { SetExportStatus("导出失败：" + ex.Message, true); }
+    }
+
+    private void ExportRlpFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        RlpExport.ShowHeadphone(Window.GetWindow(this), _session);
     }
 
     private void ImportRlpButton_Click(object sender, RoutedEventArgs e)
@@ -1326,7 +1343,7 @@ public partial class HomeView : UserControl
 
     private void ScheduleLiveToneSync()
     {
-        if (_session.ActiveTarget == null)
+        if (!CanFitTarget)
         {
             ApplyFastToneOrTargetFit(false, false);
             return;
@@ -1342,7 +1359,7 @@ public partial class HomeView : UserControl
         var avg = UsableAverage();
         var manual = _session.ManualBands.Select(b => b.Clone()).ToList();
         var target = _session.ActiveTarget;
-        if (avg == null || target == null)
+        if (avg == null || target == null || !RigCompatibility.Evaluate(_session, target).CanAutoFit)
         {
             var direct = manual.Concat(ToneSliderLibrary.ToDirectEqBands(gains)).Take(20).ToList();
             string desc = gains.Count > 0 ? $"实时听感 · {ToneSliderLibrary.Describe(gains)}" : "中性直通";
@@ -1360,14 +1377,18 @@ public partial class HomeView : UserControl
         var stamp = owner.SavedAt;
         var snapshotGains = new Dictionary<string, double>(gains, StringComparer.OrdinalIgnoreCase);
         bool doStereo = enableStereoMatch && GuidedAutoRunner.IsUsable(_session.Left) && GuidedAutoRunner.IsUsable(_session.Right);
-        var leftCurve = _session.Left?.SmoothCalibrated;
-        var rightCurve = _session.Right?.SmoothCalibrated;
+        var leftMeasurement = _session.Left;
+        var rightMeasurement = _session.Right;
+        var leftCurve = leftMeasurement?.SmoothCalibrated;
+        var rightCurve = rightMeasurement?.SmoothCalibrated;
+        bool StillCompatible() => _session.Left == leftMeasurement && _session.Right == rightMeasurement &&
+            RigCompatibility.Evaluate(_session, target).CanAutoFit;
 
         var calculation = Task.Run(async () =>
         {
             if (delayed) await Task.Delay(90, ct);
             ct.ThrowIfCancellationRequested();
-            if (owner.SavedAt != stamp) throw new OperationCanceledException(ct);
+            if (owner.SavedAt != stamp || !StillCompatible()) throw new OperationCanceledException(ct);
             var fit = EqOptimizer.Fit(avg, effective, opts);
             if (doStereo && leftCurve != null && rightCurve != null)
             {
@@ -1380,7 +1401,8 @@ public partial class HomeView : UserControl
         {
             if (!_session.PendingFits.TryGetValue(owner, out var latest) || latest != CommitFit) return;
             _session.PendingFits.Remove(owner);
-            if (ct.IsCancellationRequested || !_session.AbcdSlots.Contains(owner) || owner.SavedAt != stamp) return;
+            if (ct.IsCancellationRequested || !_session.AbcdSlots.Contains(owner) || owner.SavedAt != stamp ||
+                owner.TargetId != target.Id || !StillCompatible()) return;
             try
             {
                 var res = calculation.GetAwaiter().GetResult();
@@ -1399,7 +1421,7 @@ public partial class HomeView : UserControl
                     owner.Bands = shared; owner.LeftBands = left; owner.RightBands = right;
                     owner.PreampDb = preamp; owner.ChannelBalanceDb = res.Item5;
                     owner.StereoMatchEnabled = res.Item6;
-                    owner.Source = label; owner.Verification = null;
+                    owner.Source = label; owner.Verification = null; owner.FittedTargetName = target.Name;
                     owner.SavedAt = DateTimeOffset.Now;
                     _session.ScheduleSave();
                     return;
@@ -1409,9 +1431,9 @@ public partial class HomeView : UserControl
                 try
                 {
                     if (res.Item6)
-                        _session.SetStereoMatchedEq(shared, left, right, preamp, res.Item5, label, autoSave: true, pushUndo: pushUndo);
+                        _session.SetStereoMatchedEq(shared, left, right, preamp, res.Item5, label, autoSave: true, pushUndo: pushUndo, fittedTargetName: target.Name);
                     else
-                        _session.SetEq(shared, preamp, label, autoPreamp: false, autoSave: true, pushUndo: pushUndo);
+                        _session.SetEq(shared, preamp, label, autoPreamp: false, autoSave: true, pushUndo: pushUndo, fittedTargetName: target.Name);
                 }
                 finally { _isApplyingLiveFit = false; }
             }
@@ -1452,13 +1474,23 @@ public partial class HomeView : UserControl
 
         bool hasMeas = new[] { _session.Left, _session.Right }.Any(GuidedAutoRunner.IsUsable);
         foreach (var s in _toneSliderControls.Values) s.IsEnabled = !_busy;
-        ApplyToneSlidersButton.IsEnabled = !_busy && hasMeas && _phase == Phase.Completed && _session.ActiveTarget != null;
+        ApplyToneSlidersButton.IsEnabled = !_busy && hasMeas && _phase == Phase.Completed && CanFitTarget && GuidedAutoRunner.CanVerifyRig(_session);
         ResetToneSlidersButton.IsEnabled = !_busy;
 
         if (_busy)
         {
             ToneSliderDirtyText.Text = "";
             ToneSliderStatusText.Text = "";
+        }
+        else if (hasMeas && _session.ActiveTarget != null && !CanFitTarget)
+        {
+            ToneSliderDirtyText.Text = "仅手动调音";
+            ToneSliderStatusText.Text = "滑杆直接调节声音，不会按当前目标拟合。";
+        }
+        else if (CanFitTarget && !GuidedAutoRunner.CanVerifyRig(_session))
+        {
+            ToneSliderDirtyText.Text = "实测校验已停用";
+            ToneSliderStatusText.Text = "当前人工耳档案与原测量不一致。请接回原设备或重新测量。";
         }
         else if (_session.Verification is { } v)
         {
@@ -1501,6 +1533,8 @@ public partial class HomeView : UserControl
         if (_busy) return;
         var target = _session.ActiveTarget;
         if (target == null) { ToneSliderStatusText.Text = "没有可用目标"; return; }
+        var decision = RigCompatibility.Evaluate(_session, target);
+        if (!decision.CanAutoFit) { ToneSliderStatusText.Text = decision.Reason; return; }
         if (!new[] { _session.Left, _session.Right }.Any(GuidedAutoRunner.IsUsable))
         {
             ToneSliderStatusText.Text = "请先完成耳机测量后再执行人工耳实测校验"; return;
@@ -1511,12 +1545,11 @@ public partial class HomeView : UserControl
         UpdateUi();
         try
         {
-            var effective = hasGains ? ToneSliderLibrary.Apply(target.Points, gains) : null;
             string summary = hasGains ? ToneSliderLibrary.Describe(gains) : "";
             string evalName = hasGains ? $"{target.Name} · {summary}" : target.Name;
             string sourceLabel = hasGains ? $"听感调音 · {summary} · 实测校验" : "中性纠偏 · 实测校验";
             var outcome = await GuidedAutoRunner.FitWithDefaultsAsync(_session, _cts?.Token ?? CancellationToken.None, SetProgress,
-                effective, evalName, hasGains ? "sliders" : null, hasGains ? summary : null, 0, sourceLabel,
+                null, evalName, hasGains ? "sliders" : null, hasGains ? summary : null, 0, sourceLabel,
                 hasGains ? gains : null, _session.StereoMatchEnabled, runAcousticVerification: true);
             if (outcome.Success)
             {

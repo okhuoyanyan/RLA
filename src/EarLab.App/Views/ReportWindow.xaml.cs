@@ -4,6 +4,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using EarLab.App.Services;
+using EarLab.Dsp;
 using Microsoft.Win32;
 
 namespace EarLab.App.Views;
@@ -11,6 +12,7 @@ namespace EarLab.App.Views;
 public partial class ReportWindow : Window
 {
     private HeadphoneInspectionSummary _info;
+    private Lazy<string> _eqSection;
     private BitmapSource _image;
     private byte[]? _png;
     private byte[]? _gif;
@@ -32,6 +34,7 @@ public partial class ReportWindow : Window
         };
         MaxHeight = SystemParameters.WorkArea.Height;
         _info = TuningReportBuilder.Inspect(session);
+        _eqSection = ReportEq.Capture(session, _info);
         _image = ReportArtwork.Render(_info);
         Preview.Source = _image;
         _timer.Tick += (_,_) =>
@@ -47,13 +50,15 @@ public partial class ReportWindow : Window
         void SelectGroup(object sender, RoutedEventArgs args)
         {
             _info = TuningReportBuilder.Inspect(session,ReferenceEquals(sender,OverEar));
+            _eqSection = ReportEq.Capture(session, _info);
             _image = ReportArtwork.Render(_info);
             _png = null;
             _gif = null;
             _pages = null;
             SelectView();
             Preview.Source = _image;
-            Status.Text = "已切换" + _info.TargetGroup + "，已更新曲线对照与解读，原机实测和播放 EQ 不变。";
+            if (_info.TargetCurve != null)
+                Status.Text = "已切换" + _info.TargetGroup + "，已更新曲线对照与解读，原机实测和播放 EQ 不变。";
         }
         InEar.Checked += SelectGroup;
         OverEar.Checked += SelectGroup;
@@ -97,6 +102,8 @@ public partial class ReportWindow : Window
             LongScroll.ScrollToTop();
             Status.Text=canAnimate ? "「复制长图」分享静态图片，「复制 GIF」分享轮播动图。" : "当前报告没有足够的内容生成轮播动图。";
         }
+        if (_info.HasAny && _info.MeasuredRigKind == RigKind.Unknown)
+            Status.Text = "旧记录或未标注的测量仅展示原机数据。可在「硬件设置 → 人工耳档案」逐耳补标。";
     }
 
     private void UpdateGifActions()
@@ -170,9 +177,9 @@ public partial class ReportWindow : Window
         return stream.ToArray();
     }
 
-    public string BuildHtml() => BuildHtml(_info,BuildPng());
+    public string BuildHtml() => BuildHtml(_info,BuildPng(),_eqSection.Value);
 
-    internal static string BuildHtml(HeadphoneInspectionSummary summary,byte[] png)
+    internal static string BuildHtml(HeadphoneInspectionSummary summary,byte[] png,string eqSection = "")
     {
         var title = WebUtility.HtmlEncode(summary.Model + " · 耳机检测报告 · RLA");
         var alt = WebUtility.HtmlEncode(TuningReportBuilder.Describe(summary));
@@ -182,7 +189,7 @@ public partial class ReportWindow : Window
             <title>{title}</title></head><body style="margin:0;background:#070d16;color:white">
             <!--StartFragment--><img width="900" style="display:block;width:100%;max-width:900px;height:auto;margin:auto"
              alt="{alt}" src="data:image/png;base64,{Convert.ToBase64String(png)}">
-            {ReportDetails.Html(summary)}<!--EndFragment-->
+            {ReportDetails.Html(summary)}{eqSection}<!--EndFragment-->
             </body></html>
             """;
     }
@@ -199,7 +206,29 @@ public partial class ReportWindow : Window
     }
 
     private void CopyImage(object sender, RoutedEventArgs e) => Copy(false);
-    private void CopyHtml(object sender, RoutedEventArgs e) => Copy(true);
+    private async void CopyHtml(object sender, RoutedEventArgs e) => await ExportHtmlAsync(true);
+    private async void SaveHtml(object sender, RoutedEventArgs e) => await ExportHtmlAsync(false);
+    private async Task ExportHtmlAsync(bool copy)
+    {
+        if (_encoding || _closed) return;
+        var snapshot = _eqSection;
+        _encoding = true;
+        UpdateGifActions();
+        try
+        {
+            Status.Text = "正在根据双耳原始实测生成 HTML…";
+            await Task.Run(() => snapshot.Value);
+            if (_closed || snapshot != _eqSection) return;
+            if (copy) Copy(true);
+            else
+            {
+                Status.Text = "HTML 已生成，请选择保存位置。";
+                Save(true);
+            }
+        }
+        catch (Exception ex) { Status.Text = "生成 HTML 失败。" + ex.Message; }
+        finally { _encoding = false; UpdateGifActions(); }
+    }
     private void Copy(bool html)
     {
         try
@@ -220,7 +249,6 @@ public partial class ReportWindow : Window
     }
 
     private void SavePng(object sender, RoutedEventArgs e) => Save(false);
-    private void SaveHtml(object sender, RoutedEventArgs e) => Save(true);
     private void Save(bool html)
     {
         try

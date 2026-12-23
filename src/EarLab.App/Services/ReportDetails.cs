@@ -54,6 +54,7 @@ internal static class ReportDetails
 
         Line(s.Model+"   /   "+s.ChannelLabel,true);
         if (!s.HasAny) { Line(s.TargetName); return doc; }
+        Line(s.RigMethod);
         Line(s.Conditions+"    ·    "+s.Coverage);
         if (s.Evidence is { } e)
         {
@@ -108,6 +109,7 @@ internal static class ReportDetails
         }
         const string open="<div style=\"overflow-x:auto\"><table style=\"border-collapse:collapse;width:100%;font-size:14px\">";
         const string close="</table></div>";
+        P(s.RigMethod);
         P($"{s.Conditions} · {s.ChannelLabel} · {s.Coverage}");
         P(s.Method);
         if (s.Evidence is { } e)

@@ -29,6 +29,30 @@ public partial class TimeAnalysisWindow : Window
     private bool _bass;
     private MeasurementResult? _cachedMeasurement;
     private HeadphonePhase? _phase;
+    private ExcessDelayCurve? _cachedEgd;
+
+    private void EgdScale_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_ready) ShowExcessDelay();
+    }
+
+    private void ShowExcessDelay()
+    {
+        if (_cachedEgd is not { } curve || EgdPanel.Visibility != Visibility.Visible) return;
+        double extent = EgdScale.SelectedIndex switch
+        {
+            1 => 1, 2 => .5, 3 => .1,
+            4 => ExcessDelayCurve.Extent(curve.Deviation, automatic: true),
+            _ => ExcessDelayCurve.Extent(curve.Deviation)
+        };
+        PhasePlot.ExcessDelay(curve, extent);
+        string mode = curve.Deviation > extent ? "部分超出显示范围，选自动可看全图" :
+            EgdScale.SelectedIndex == 0 && extent > ExcessDelayCurve.StandardExtent ? "已自动扩展" : "仅为显示范围";
+        string peak = curve.Deviation < .0005 ? "最大偏离 < 0.0005 ms" :
+            $"最大偏离 {curve.Peak.Milliseconds:+0.000;-0.000;0} ms @ {curve.Peak.Hz:0} Hz" +
+            (curve.AtEdge ? "（段端）" : "");
+        EgdReading.Text = $"±{extent:0.##} ms · {mode} · |偏离| P95 {curve.AbsoluteP95:0.000} ms · {peak}";
+    }
 
     private void Option_Changed(object sender, RoutedEventArgs e)
     {
@@ -81,6 +105,7 @@ public partial class TimeAnalysisWindow : Window
         OpenWavButton.IsEnabled = File.Exists(m?.WavPath);
         Heatmap.Waterfall3D = View3DRadio.IsChecked == true;
         PhasePlot.Delay([]);
+        EgdPanel.Visibility = Visibility.Collapsed;
         AngleChart.PhaseAngle([]);
         AnglePanel.Visibility = Visibility.Collapsed;
         GroupDelayChart.Delay([]);
@@ -120,21 +145,23 @@ public partial class TimeAnalysisWindow : Window
         if (!ReferenceEquals(m, _cachedMeasurement))
         {
             _phase = CsdInput.Diagnose(m, ir);
+            _cachedEgd = _phase == null ? null : ExcessDelayCurve.Create(_phase.Delay, (double)rate / ir.Count);
             _cachedMeasurement = m;
         }
         string limits = "";
-        if (_phase is { } phase)
+        if (_phase is { } phase && _cachedEgd is { } curve)
         {
             ResponseCombo.IsEnabled = true;
             ir = ResponseCombo.SelectedIndex switch { 1 => phase.Minimum, 2 => phase.Excess, _ => phase.Measured };
-            PhasePlot.Delay(phase.Delay);
+            EgdPanel.Visibility = Visibility.Visible;
+            ShowExcessDelay();
             AngleChart.PhaseAngle(phase.ExcessAngles);
             AnglePanel.Visibility = Visibility.Visible;
             PhasePlot.Visibility = Visibility.Visible;
-            var valid = phase.Delay.Where(p => p.Milliseconds.HasValue).ToArray();
-            limits = $"过剩相位仅在 {valid[0].Hz:0}–{valid[^1].Hz:0} Hz 的 EGD 连续段内参考。";
+            limits = $"过剩相位仅在 {curve.Band} 的 EGD 连续段内参考。";
             PhaseInfoText.Text = $"{choice.Label} · 过剩群延迟 EGD（ms）＝实测群延迟 − 同幅最小相位群延迟，再扣除 500–2000 Hz 中位值 {phase.OffsetMs:+0.000;-0.000;0} ms。"
-                + $"仅比较相对起伏。有效点分布在 {valid[0].Hz:0}–{valid[^1].Hz:0} Hz，相对谱峰低于 {phase.ThresholdDb:0} dB 的弱点及不可靠区段留空。";
+                + $"有效点分布在 {curve.Band}，相对谱峰低于 {phase.ThresholdDb:0} dB 的弱点及不可靠区段留空。"
+                + "把有效点按偏离零线的距离从小到大排列，P95 是排在 95% 位置的读数。段端指距边界一个原始频格以内，易受分析窗影响。纵轴仅为显示范围。";
             GroupDelayChart.Delay(CsdInput.MaskStoredDelay(m.GroupDelayMs ?? [],phase.Delay));
         }
         else

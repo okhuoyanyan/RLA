@@ -122,11 +122,12 @@
                 <Viewbox Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" StretchDirection="DownOnly">
                 <StackPanel Orientation="Horizontal">
                     <Button x:Name="ApplyVirtualCardButton" Style="{StaticResource PanelGhostButton}" Content="应用到虚拟声卡" Height="30" FontSize="12" Padding="10,3" Margin="0,0,6,0" Click="ApplyVirtualCardButton_Click" ToolTip="启用并同步当前耳机方案至 RLA 虚拟声卡接管系统音频"/>
-                    <Button x:Name="TopExportMenuButton" Style="{StaticResource PanelGhostButton}" Content="导出 ▾" Height="30" FontSize="12" Padding="10,3" Margin="0,0,6,0" Click="TopExportMenuButton_Click" ToolTip="导出 Equalizer APO、写入 RLP 16组 EQ 或导出频响 CSV">
+                    <Button x:Name="TopExportMenuButton" Style="{StaticResource PanelGhostButton}" Content="导出 ▾" Height="30" FontSize="12" Padding="10,3" Margin="0,0,6,0" Click="TopExportMenuButton_Click" ToolTip="导出 Equalizer APO、写入本机 RLP、导出 RLP 调音文件或频响 CSV">
                         <Button.ContextMenu>
                             <ContextMenu x:Name="TopExportContextMenu">
                                 <MenuItem Header="导出 Equalizer APO (.txt)…" Click="ExportApoButton_Click"/>
-                                <MenuItem Header="写入 RLP 16组 EQ…" Click="ImportRlpButton_Click"/>
+                                <MenuItem Header="写入本机 RLP 16 组 EQ…" Click="ImportRlpButton_Click"/>
+                                <MenuItem Header="导出 RLP 调音文件（.exe）…" Click="ExportRlpFile_Click" ToolTip="无需启动播放器，可复制到另一台电脑导入 EQ"/>
                                 <Separator/>
                                 <MenuItem Header="导出频响曲线 CSV…" Click="ExportCsvButton_Click"/>
                             </ContextMenu>
@@ -162,7 +163,9 @@
                             <Button Style="{StaticResource PanelGhostButton}" Content="恢复原声" Click="RestoreOriginal_Click" Height="32" Padding="10,3" Margin="8,3,0,3"/>
                         </WrapPanel>
                     </DockPanel>
-                    <WrapPanel x:Name="LegendPanel" Grid.Row="1" Margin="0,7,0,0">
+                    <StackPanel Grid.Row="1">
+                    <TextBlock x:Name="RigDecisionText" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                    <WrapPanel x:Name="LegendPanel" Margin="0,7,0,0">
                         <TextBlock Text="显示" FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <CheckBox x:Name="ShowTargetCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="标准目标" Foreground="#F4C759" FontSize="11.5"/></CheckBox>
                         <CheckBox x:Name="ShowEffectiveTargetCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="听感后目标" Foreground="#FFAE52" FontSize="11.5"/></CheckBox>
@@ -171,6 +174,7 @@
                         <CheckBox x:Name="ShowAvgCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="平均" Foreground="#F2F6FC" FontSize="11.5"/></CheckBox>
                         <CheckBox x:Name="ShowPredCheck" IsChecked="True" Checked="SeriesToggle_Changed" Unchecked="SeriesToggle_Changed" Margin="0,0,12,0"><TextBlock Text="调音后（实时预测）" Foreground="#6FE3A1" FontSize="11.5"/></CheckBox>
                     </WrapPanel>
+                    </StackPanel>
                 </Grid>
                 <controls:FrequencyChart x:Name="Chart" Grid.Row="1" EmptyText="拖动右侧听感拉条即可预览曲线变化；完成测量后可看耳机实测对比"/>
 
@@ -219,7 +223,8 @@
                                         <MenuItem Header="导出 Equalizer APO (.txt)…" Click="ExportApoButton_Click"/>
                                         <MenuItem Header="导出频率响应曲线 (.csv)…" Click="ExportCsvButton_Click"/>
                                         <Separator/>
-                                        <MenuItem Header="同步导出到 RLP 播放器…" Click="ImportRlpButton_Click"/>
+                                        <MenuItem Header="写入本机 RLP 16 组 EQ…" Click="ImportRlpButton_Click"/>
+                                        <MenuItem Header="导出 RLP 调音文件（.exe）…" Click="ExportRlpFile_Click" ToolTip="无需启动播放器，可复制到另一台电脑导入 EQ"/>
                                     </ContextMenu>
                                 </Button.ContextMenu>
                             </Button>

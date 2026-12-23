@@ -1398,25 +1398,24 @@ public partial class SpeakerView : UserControl
         }
     }
 
-    private (List<EqBand> Fl, List<EqBand> Fr, double Preamp) BuildEffectiveStereoEq()
+    private (List<EqBand> Fl, List<EqBand> Fr, double Preamp) BuildEffectiveStereoEq() =>
+        BuildEffectiveStereoEq(S, out _);
+
+    internal static (List<EqBand> Fl, List<EqBand> Fr, double Preamp) BuildEffectiveStereoEq(
+        SpeakerSessionData speaker, out int omittedToneBands)
     {
-        List<EqBand> flBands, frBands;
-        if (S.ChannelEqs.TryGetValue("FL", out var eqFl) && eqFl.Count > 0)
-        {
-            flBands = eqFl.ToList();
-            frBands = S.ChannelEqs.TryGetValue("FR", out var eqFr) && eqFr.Count > 0 ? eqFr.ToList() : eqFl.ToList();
-            var toneBands = ToneSliderLibrary.ToDirectEqBands(S.ToneSliderGains, 12);
-            flBands.AddRange(toneBands);
-            frBands.AddRange(toneBands);
-        }
-        else
-        {
-            var toneBands = ToneSliderLibrary.ToDirectEqBands(S.ToneSliderGains, 16);
-            flBands = toneBands;
-            frBands = toneBands.ToList();
-        }
-        double pre = flBands.Count > 0 ? Math.Min(EqMath.ComputeSafePreampDb(flBands, 48000), EqMath.ComputeSafePreampDb(frBands, 48000)) : 0;
-        return (flBands, frBands, pre);
+        // 与 SyncSpeakerAudio 保持一致，使用当前编辑中的参数，不读已保存槽位。
+        bool hasFl = speaker.ChannelEqs.TryGetValue("FL", out var eqFl) && eqFl.Count > 0;
+        var fl = hasFl ? eqFl!.ToList() : new List<EqBand>();
+        var fr = hasFl && speaker.ChannelEqs.TryGetValue("FR", out var eqFr) && eqFr.Count > 0
+            ? eqFr.ToList() : fl.ToList();
+        int limit = hasFl ? 12 : 16;
+        var tone = ToneSliderLibrary.ToDirectEqBands(speaker.ToneSliderGains, int.MaxValue);
+        omittedToneBands = Math.Max(0, tone.Count - limit);
+        fl.AddRange(tone.Take(limit));
+        fr.AddRange(tone.Take(limit));
+        double pre = fl.Count > 0 ? Math.Min(EqMath.ComputeSafePreampDb(fl, 48000), EqMath.ComputeSafePreampDb(fr, 48000)) : 0;
+        return (fl, fr, pre);
     }
 
     private void SyncVirtualCardButton_Click(object sender, RoutedEventArgs e)
@@ -1426,6 +1425,22 @@ public partial class SpeakerView : UserControl
         _session.LoadSpeakerAbcdSlotToBridge(S.ActiveAbcdIndex);
         SpeakerStatusText.Text = "已同步至 RLA 虚拟声卡！";
         SpeakerStatusText.Foreground = (Brush)FindResource("GreenBrush");
+    }
+
+    private void ExportRlpFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var owner = Window.GetWindow(this);
+        if (S.ChannelEqs.TryGetValue("FR", out var right) && right.Count > 0 &&
+            (!S.ChannelEqs.TryGetValue("FL", out var left) || left.Count == 0))
+        {
+            RlaDialog.ShowWarning(owner, "无法导出", "当前只有前右声道校正，试听方案未使用该校正。请先补测前左声道。");
+            return;
+        }
+        var (fl, fr, pre) = BuildEffectiveStereoEq(S, out int omitted);
+        if (omitted > 0 && !RlaDialog.Confirm(owner, "确认导出当前试听效果",
+            $"当前试听的 EQ 未使用其中 {omitted} 段听感调节。要按实际试听效果导出吗？", "按试听效果导出")) return;
+        RlpExport.ShowSpeaker(owner, S, fl, fr, pre);
     }
 
     private void ExportRlpButton_Click(object sender, RoutedEventArgs e)

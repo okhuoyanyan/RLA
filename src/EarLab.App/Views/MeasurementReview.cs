@@ -9,12 +9,7 @@ namespace EarLab.App.Views;
 internal static class MeasurementReview
 {
     internal static bool SameSetup(MeasurementResult left, MeasurementResult right) =>
-        left.InputDeviceId == right.InputDeviceId && left.OutputDeviceId == right.OutputDeviceId &&
-        left.ModeCode == right.ModeCode && left.CaptureSampleRate == right.CaptureSampleRate &&
-        left.OutputSampleRate == right.OutputSampleRate && left.IsStereoCapture == right.IsStereoCapture &&
-        left.AnalysisMethod == right.AnalysisMethod &&
-        (left.IsStereoCapture || left.CalibrationName == right.CalibrationName &&
-            string.Equals(left.CalibrationSha256,right.CalibrationSha256,StringComparison.OrdinalIgnoreCase));
+        ReportMeasurement.SameSetup(left, right);
 
     internal static double? ShapeDifference(MeasurementResult? left, MeasurementResult? right)
     {
@@ -30,7 +25,7 @@ internal static class MeasurementReview
         if (!GuidedAutoRunner.IsUsable(left) || !GuidedAutoRunner.IsUsable(right))
             return "两侧测量均有效后可生成双耳报告。请检查未通过的一侧。";
         if (!SameSetup(left!, right!))
-            return "两耳使用了不同的设备或测法，请统一测量条件后再对比。";
+            return "两耳的设备、人工耳档案或测法不同，请统一测量条件后再对比。";
         // 提醒只留在测量步骤，不能用单次佩戴把差异直接归因于耳机。
         if (new[] { left!, right! }.Any(m => m.Warnings.Any(w => w.Contains("密封压紧"))))
             return "低频衰减较大，建议检查耳塞密封后复测。";

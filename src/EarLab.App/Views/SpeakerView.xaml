@@ -122,7 +122,8 @@
                         <Button.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="导出多声道 Equalizer APO (.txt)…" Click="ExportApoButton_Click"/>
-                                <MenuItem Header="写入 RLP 16组 EQ…" Click="ExportRlpButton_Click"/>
+                                <MenuItem Header="写入本机 RLP 16 组 EQ…" Click="ExportRlpButton_Click"/>
+                                <MenuItem Header="导出 RLP 调音文件（.exe）…" Click="ExportRlpFile_Click" ToolTip="无需启动播放器，可复制到另一台电脑导入 EQ"/>
                                 <Separator/>
                                 <MenuItem Header="查看功放几何延时估计…" Click="ExportAvrGuideButton_Click"/>
                             </ContextMenu>

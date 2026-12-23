@@ -64,6 +64,34 @@
                         </StackPanel>
                     </Border>
 
+                    <Border x:Name="RigCard" Style="{StaticResource SoftCardBorder}" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="4. 人工耳档案" FontSize="12.5" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="RigHint"
+                                       FontSize="11.5" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                            <ComboBox x:Name="RigCombo" Height="32" FontSize="12.5"/>
+                            <UniformGrid Columns="3" Margin="0,8,0,0">
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="厂商（选填）" FontSize="11.5"/>
+                                    <TextBox x:Name="RigManufacturer" Height="30" VerticalContentAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="型号（选填）" FontSize="11.5"/>
+                                    <TextBox x:Name="RigModel" Height="30" VerticalContentAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="耳廓（选填）" FontSize="11.5"/>
+                                    <TextBox x:Name="RigPinna" Height="30" VerticalContentAlignment="Center"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <TextBlock x:Name="RigStatus" TextWrapping="Wrap" FontSize="11.5" Margin="0,8,0,0" Foreground="{StaticResource TextMuted}"/>
+                            <WrapPanel>
+                                <Button x:Name="TagLeft" Content="补标当前左耳测量…" Style="{StaticResource PanelGhostButton}" Margin="0,6,6,0" Click="TagRig_Click"/>
+                                <Button x:Name="TagRight" Content="补标当前右耳测量…" Style="{StaticResource PanelGhostButton}" Margin="0,6,0,0" Click="TagRig_Click"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
                     <!-- 4. 仅音响模式显示：声卡接线模式与点名发声自检（统一收口，主界面不重复！） -->
                     <Border x:Name="SpeakerWiringCard" Style="{StaticResource SoftCardBorder}" Visibility="Collapsed">
                         <StackPanel>

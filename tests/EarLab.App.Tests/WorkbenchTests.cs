@@ -22,7 +22,7 @@ public sealed class WorkbenchTests : IDisposable
         foreach (var side in new[] { ChannelSide.Left, ChannelSide.Right })
         {
             var m = new MeasurementResult
-            {
+            { MeasurementRig=new() { Kind=RigKind.Iec711 },
                 Side = side, HasSignal = true, SnrDb = 44, ModeCode = "M2", Quality = "Good",
                 RawUncalibrated = curve, RawCalibrated = curve, SmoothCalibrated = curve
             };
@@ -257,6 +257,7 @@ public sealed class WorkbenchTests : IDisposable
         {
             var m = new MeasurementResult
             {
+                MeasurementRig=new() { Kind=RigKind.Iec711 },
                 IsStereoCapture = true, Side = side, HasSignal = true, ModeCode = "M2", Quality = "Good",
                 RawUncalibrated = FrequencyCurve.CreateLogGrid().Select(f => new CurvePoint(f, 0)).ToList()
             };

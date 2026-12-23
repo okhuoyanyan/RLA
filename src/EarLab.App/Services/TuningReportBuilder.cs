@@ -47,18 +47,25 @@ public sealed class HeadphoneInspectionSummary
     public List<BandInspection> Bands { get; init; } = new();
     public int CandidateCount { get; init; }
     public string Model { get; init; } = "";
+    public RigKind MeasuredRigKind { get; init; }
+    public string RigLabel => RigProfile.TypeLabel(MeasuredRigKind);
+    public string RigDetail { get; init; } = "";
+    public string TargetRig { get; init; } = "";
+    public string RigLine => "实测  " + RigLabel + (TargetCurve == null ? "" : "     /     目标  " + TargetRig + " · " + TargetGroup);
+    public string RigMethod => "实测人工耳（用户标注）  " + RigDetail + (TargetCurve == null ? "" :
+        "    /    目标平台  " + TargetRig + " · " + TargetGroup + "（AutoEq）");
     public string Conditions { get; init; } = "";
     public string Sensitivity { get; init; } = "";
     public string Coverage { get; init; } = "";
     public string Method => TargetCurve != null
         ? "100 Hz–8 kHz · 1/24 倍频程平滑 · 等对数采样，扣除平均电平差后计算均方根差"
         : "按 1 kHz 对齐 · 仅描述已覆盖的频段";
-    public string RankNote => "Harman / oratory1990 同类原版及变体 · 另查 6 kHz 截止、1 kHz 对齐" + (HasBoth ? "及各耳排序" : "排序");
+    public string RankNote => (MeasuredRigKind == RigKind.Bk5128 ? (TargetGroup == "入耳参考" ? "JM-1" : "LMG") : "Harman / oratory1990") + " 同类原版及变体 · 另查 6 kHz 截止、1 kHz 对齐" + (HasBoth ? "及各耳排序" : "排序");
     public string Limits => "100 Hz 以下受密封影响，8 kHz 以上受耦合影响，均仅展示夹具读数";
-    public string Scope => "未确认人工耳与参考测量台等效 · 乐器仅供试听定位，频响不能判定音质";
+    public string Scope => TargetCurve == null ? "未作目标匹配，仅展示实测数据。" : "同类人工耳不保证夹具等效 · 乐器仅供试听定位，频响不能判定音质";
     public string ChannelLabel => HasBoth ? "双耳平均" : HasLeft ? "左耳" : HasRight ? "右耳" : "无实测";
     public string MatchLabel => CandidateCount > 0
-        ? $"{CandidateCount} 条{TargetGroup}中" + (Evidence?.CloseCount > 1 ? $"有 {Evidence.CloseCount} 条接近" : "最接近")
+        ? CandidateCount == 1 ? $"仅有 1 条{TargetGroup}可比" : $"{CandidateCount} 条{TargetGroup}中" + (Evidence?.CloseCount > 1 ? $"有 {Evidence.CloseCount} 条接近" : "最接近")
         : TargetGroup;
 }
 
@@ -76,6 +83,9 @@ public static class TuningReportBuilder
         HeadphoneInspectionSummary Empty(string reason) => new() { Model=name, TargetGroup=group, TargetName=reason };
         var valid = new[]{l,r}.OfType<ReportMeasurement>().ToArray();
         if (valid.Length == 0) return Empty("请检查原始频响、连续覆盖和 1 kHz 对齐点");
+        var rig = valid[0].Source.MeasurementRig ?? new RigProfile();
+        if (valid.Any(m => (m.Source.MeasurementRig ?? new RigProfile()) != rig))
+            return Empty("左右人工耳档案不一致，请在硬件设置核对左右记录");
         if (l != null && r != null && !l.Compatible(r))
             return Empty("左右测量模式、算法、设备、采样率或校准不一致，请分开查看");
         double low = valid.Max(m=>m.Low), high = valid.Min(m=>m.High);
@@ -88,9 +98,12 @@ public static class TuningReportBuilder
         var right = r == null ? null : ReportMeasurement.Prepare(r.Points,low,high);
         var avg = (left??right!).Select((p,i)=>new CurvePoint(p.Frequency,
             left!=null && right!=null ? (left[i].ValueDb+right[i].ValueDb)/2 : p.ValueDb)).ToList();
-        var candidates = full && calibrated ? ReportComparison.Rank(session.Targets,overEar,avg,left,right) : [];
+        var candidates = full && calibrated ? ReportComparison.Rank(
+            session.Targets,
+            overEar,avg,left,right,rig.Kind) : [];
         var best = candidates.FirstOrDefault();
-        var reason = !calibrated ? "缺少校准记录" : !full ? "实测或校准未覆盖 100 Hz–8 kHz" : "库中没有可比的"+group;
+        var reason = !calibrated ? "缺少校准记录" : !full ? "实测或校准未覆盖 100 Hz–8 kHz" : rig.Kind == RigKind.Unknown ? "人工耳未标注，未作目标匹配"
+            : "没有匹配此测量台的"+group;
         var bands = new List<BandInspection>();
         IReadOnlyList<ListeningInsight> highlights = [];
         string title = "原机频响";
@@ -118,6 +131,8 @@ public static class TuningReportBuilder
         }
         return new()
         {
+            MeasuredRigKind=rig.Kind, RigDetail=rig.Description,
+            TargetRig=best == null ? "" : RigCompatibility.Evaluate(rig.Kind,best.Target).TargetLabel,
             Model=name, HasLeft=l!=null, HasRight=r!=null, LeftCurve=left, RightCurve=right, AvgCurve=avg,
             CandidateCount=candidates.Count, TargetName=best?.Target.Name ?? reason, TargetCurve=best?.Curve,
             TargetGroup=group, ShapeRmsDb=best?.Error,
@@ -180,7 +195,7 @@ public static class TuningReportBuilder
     internal static string Describe(HeadphoneInspectionSummary s)
     {
         var text = new StringBuilder().AppendLine(s.Model).AppendLine(s.SignatureTitle)
-            .AppendLine($"{s.ChannelLabel} · {s.Conditions}").AppendLine($"{s.MatchLabel} · {s.TargetName}");
+            .AppendLine(s.RigMethod).AppendLine($"{s.ChannelLabel} · {s.Conditions}").AppendLine($"{s.MatchLabel} · {s.TargetName}");
         if (s.ShapeRmsDb != null)
         {
             text.AppendLine($"形状误差 {s.ShapeRmsDb:0.00} dB · 相对图示参考");

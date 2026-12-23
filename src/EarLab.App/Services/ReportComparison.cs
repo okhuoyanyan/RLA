@@ -12,14 +12,6 @@ internal static class ReportComparison
     internal sealed record Candidate(TargetCurve Target, List<CurvePoint> Curve, double Error,
         double ShortError, double AnchorError, double LeftError, double RightError);
 
-    // 只取随程序核对过类别的原始参考，排除跨测量台转换、未知来源和扩散场变体。
-    private static bool Accepted(TargetCurve t, bool overEar) => overEar
-        ? t.Id is "harman-oe-2013" or "harman-oe-2013-nobass" or "harman-oe-2015" or "harman-oe-2015-nobass"
-            or "harman-oe-2018" or "harman-oe-2018-nobass" or "oratory1990-optimum-oe"
-        : t.Id is "harman-ie-2019" or "harman-ie-2019-nobass" or "harman-ie-2017-1" or "harman-ie-2017-1-nobass"
-            or "harman-ie-2017-2" or "harman-ie-2017-2-nobass" or "harman-ie-2016" or "harman-ie-2016-nobass"
-            or "oratory1990-ie" or "oratory1990-ie-nobass";
-
     // 对等对数采样的 dB 差减去均值，即消去使平方误差最小的常量电平。
     public static void Center(List<CurvePoint> points)
     {
@@ -36,11 +28,10 @@ internal static class ReportComparison
     }
 
     public static List<Candidate> Rank(IEnumerable<TargetCurve> library, bool overEar, List<CurvePoint> avg,
-        List<CurvePoint>? left, List<CurvePoint>? right)
+        List<CurvePoint>? left, List<CurvePoint>? right, RigKind kind)
     {
         var results = new List<Candidate>();
-        foreach (var t in library.Where(t=>t.Group==(overEar ? "头戴参考" : "入耳参考") && Accepted(t,overEar))
-            .DistinctBy(t=>t.Id))
+        foreach (var t in library.Where(t=>RigCompatibility.CanRank(kind,t,overEar)).DistinctBy(t=>t.Id))
         {
             if (!ReportMeasurement.Continuous(t.Points) || t.Points[0].Frequency > 100.0001 ||
                 t.Points[^1].Frequency < 7999.9999 || string.IsNullOrWhiteSpace(t.Name)) continue;

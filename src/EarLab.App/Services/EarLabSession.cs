@@ -16,6 +16,19 @@ public sealed class AppSettings
     public double OutputAmplitude { get; set; } = 0.18;
     public string? CalibrationPath { get; set; }
     public Dictionary<string, StereoCalibrationFiles> StereoCalibrations { get; set; } = new();
+    private Dictionary<string, RigProfile> _measurementRigs = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, RigProfile> MeasurementRigs
+    {
+        get => _measurementRigs;
+        set
+        {
+            // JSON 反序列化会丢失键比较器。旧文件若有大小写重复的端点，保留最后一项。
+            _measurementRigs = new(StringComparer.OrdinalIgnoreCase);
+            if (value == null) return;
+            foreach (var (id, profile) in value)
+                if (!string.IsNullOrWhiteSpace(id) && profile != null) _measurementRigs[id] = profile;
+        }
+    }
     public int FitBands { get; set; } = 20;
     /// <summary>ARTA/REW 标准：第二列是麦克风/人工耳的实际响应，用测量值减它。界面不再提供方向开关。</summary>
     public bool CalibrationInvert { get; set; } = true;
@@ -70,6 +83,7 @@ public sealed class ProjectFile
     public double ChannelBalanceDb { get; set; }
     public double CurrentPreampDb { get; set; }
     public string CurrentEqSource { get; set; } = "未调音";
+    public string? FittedTargetName { get; set; }
     public Dictionary<string, double> ToneSliderGains { get; set; } = new();
     public SavedEqVersion? SavedVersion { get; set; }
     public MeasurementResult? Left { get; set; }
@@ -99,6 +113,8 @@ public sealed partial class EarLabSession : IDisposable
     public double ChannelBalanceDb { get; private set; }
     public double CurrentPreampDb { get; private set; }
     public string CurrentEqSource { get; private set; } = "未调音";
+    // 选中另一条参考时，声音可能仍来自上一次拟合。随 EQ 记录当时的曲线名。
+    internal string FittedTargetName { get; private set; } = "";
     public SpeakerSessionData Speaker { get; private set; } = new();
     public Dictionary<string, double> ToneSliderGains { get; private set; } = new();
     public SavedEqVersion? SavedVersion { get; private set; }
@@ -133,6 +149,7 @@ public sealed partial class EarLabSession : IDisposable
         double ChannelBalanceDb,
         double PreampDb,
         string EqSource,
+        string FittedTargetName,
         Dictionary<string, double> ToneSliderGains,
         List<EqBand> ManualBands,
         AutoTuneVerification? Verification,
@@ -204,6 +221,7 @@ public sealed partial class EarLabSession : IDisposable
         Directory.CreateDirectory(LocalRoot);
         Directory.CreateDirectory(Path.Combine(LocalRoot, "captures"));
         LoadSettings();
+        Audio.RigForInput = GetRigForInput;
         // 旧版曾把方向设为 +；ARTA/REW 校准文件按官方规范是从测量值中扣除，固定为标准方向。
         Settings.CalibrationInvert = true;
         if (isolatedRoot is null) RefreshDevicesInternal();
@@ -214,7 +232,7 @@ public sealed partial class EarLabSession : IDisposable
         EnsureAbcdSlots();
         if (string.IsNullOrEmpty(Settings.OutputDeviceId) || RenderDevices.All(d => d.Id != Settings.OutputDeviceId))
             Settings.OutputDeviceId = PickDefault(RenderDevices, new[] { "USB Audio Device", "DAC", "Headphones", "耳机" });
-        if (string.IsNullOrEmpty(Settings.InputDeviceId) || CaptureDevices.All(d => d.Id != Settings.InputDeviceId))
+        if (string.IsNullOrEmpty(Settings.InputDeviceId) || CaptureDevices.All(d => !StringComparer.OrdinalIgnoreCase.Equals(d.Id, Settings.InputDeviceId)))
             Settings.InputDeviceId = PickDefault(CaptureDevices, new[] { "USB Audio Device", "麦克风", "Microphone" });
         Player.SetOutputDevice(Settings.OutputDeviceId);
         SyncAudioEnginesEq();
@@ -258,7 +276,7 @@ public sealed partial class EarLabSession : IDisposable
     {
         RefreshDevicesInternal();
         if (RenderDevices.All(d => d.Id != Settings.OutputDeviceId)) Settings.OutputDeviceId = PickDefault(RenderDevices, new[] { "USB Audio Device", "DAC", "Headphones", "耳机" });
-        if (CaptureDevices.All(d => d.Id != Settings.InputDeviceId)) Settings.InputDeviceId = PickDefault(CaptureDevices, new[] { "USB Audio Device", "麦克风", "Microphone" });
+        if (CaptureDevices.All(d => !StringComparer.OrdinalIgnoreCase.Equals(d.Id, Settings.InputDeviceId))) Settings.InputDeviceId = PickDefault(CaptureDevices, new[] { "USB Audio Device", "麦克风", "Microphone" });
         Player.SetOutputDevice(Settings.OutputDeviceId);
         SaveSettings();
         DevicesChanged?.Invoke();
@@ -294,7 +312,7 @@ public sealed partial class EarLabSession : IDisposable
     {
         Targets = new List<TargetCurve>();
         string dir = Path.Combine(DataRoot, "targets");
-        var details = new Dictionary<string, (string Group, string Summary, string FitFor, string Caution, string Rig)>(StringComparer.OrdinalIgnoreCase);
+        var details = new Dictionary<string, (string Group, string Summary, string FitFor, string Caution, string Rig, string Digest)>(StringComparer.OrdinalIgnoreCase);
         try
         {
             string detailPath = Path.Combine(dir, "target_details.json");
@@ -308,7 +326,8 @@ public sealed partial class EarLabSession : IDisposable
                     string f = p.Value.TryGetProperty("fitFor", out var fe) ? fe.GetString() ?? "" : "";
                     string c = p.Value.TryGetProperty("caution", out var ce) ? ce.GetString() ?? "" : "";
                     string rig = p.Value.TryGetProperty("rig", out var re) ? re.GetString() ?? "" : "";
-                    details[p.Name] = (g, s, f, c, rig);
+                    string digest = p.Value.TryGetProperty("sha256", out var de) ? de.GetString() ?? "" : "";
+                    details[p.Name] = (g, s, f, c, rig, digest);
                 }
             }
         }
@@ -318,24 +337,28 @@ public sealed partial class EarLabSession : IDisposable
             string path = Path.Combine(dir, file);
             if (!File.Exists(path)) return;
             var warns = new List<string>();
-            var pts = CalibrationParser.ParseTwoColumns(File.ReadAllText(path), warns, name);
+            string csv = File.ReadAllText(path).Replace("\r\n", "\n");
+            var pts = CalibrationParser.ParseTwoColumns(csv, warns, name);
             if (pts.Count < 10) return;
             details.TryGetValue(id, out var info);
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(csv)));
+            bool verified = string.Equals(hash, info.Digest, StringComparison.OrdinalIgnoreCase);
             Targets.Add(new TargetCurve
             {
-                Id = id, Name = name, Points = pts, Source = "AutoEq targets", SourceUrl = url, License = "MIT (AutoEq)",
-                Rig = string.IsNullOrWhiteSpace(info.Rig) ? "IEC 60318-4 / 711 类" : info.Rig,
+                Id = id, Name = name, Points = pts, VerifiedSource = verified,
+                Source = verified ? "AutoEq targets" : "本地文件未核实", SourceUrl = verified ? url : "", License = "MIT (AutoEq)",
+                Rig = string.IsNullOrWhiteSpace(info.Rig) ? "测量体系待核实" : info.Rig,
                 Note = note, Group = string.IsNullOrWhiteSpace(info.Group) ? "参考" : info.Group,
                 Summary = string.IsNullOrWhiteSpace(info.Summary) ? note : info.Summary,
                 FitFor = string.IsNullOrWhiteSpace(info.FitFor) ? "想尝试这条参考取向、并愿意用实测确认是否适合自己的用户。" : info.FitFor,
                 Caution = string.IsNullOrWhiteSpace(info.Caution) ? "参考曲线不是绝对真理；佩戴、人工耳耦合与个体偏好都会改变听感。" : info.Caution
             });
         }
-        const string baseUrl = "https://github.com/jaakkopasanen/AutoEq/blob/master/targets/";
+        const string baseUrl = "https://github.com/jaakkopasanen/AutoEq/blob/7ae0f56d53074872b028649617a22bbb4232feb7/targets/";
         Add("harman_in_ear_2019.csv", "harman-ie-2019", "Harman In-Ear 2019", baseUrl + "Harman%20in-ear%202019.csv", "711 类入耳目标参考；来源文件归一由软件在 1 kHz 重新校准。");
         Add("harman_in_ear_2019_no_bass.csv", "harman-ie-2019-nobass", "Harman In-Ear 2019（无低频增益）", baseUrl + "Harman%20in-ear%202019%20without%20bass.csv", "不含额外低频增益的变体。");
         Add("oratory1990_in_ear.csv", "oratory1990-ie", "oratory1990 In-Ear", baseUrl + "oratory1990%20in-ear.csv", "oratory1990 入耳目标参考。");
-        Add("diffuse_field_gras_kemar.csv", "df-gras-kemar", "Diffuse Field · GRAS KEMAR", baseUrl + "Diffuse%20field%20GRAS%20KEMAR.csv", "711 族扩散场参考；是否作为正式默认目标仍待核对。");
+        Add("diffuse_field_gras_kemar.csv", "df-gras-kemar", "Diffuse Field · GRAS KEMAR", baseUrl + "Diffuse%20field%20GRAS%20KEMAR.csv", "GRAS KEMAR 扩散场参考。");
         // 扩展离线参考库：AutoEq targets 官方快照（不同测量台/扩散场/头戴/入耳目标）；详情来自 target_details.json。
         try
         {
@@ -356,6 +379,7 @@ public sealed partial class EarLabSession : IDisposable
             }
         }
         catch { /* 附加目标清单异常不应阻塞内置 4 条核心目标 */ }
+        AuditionTargets.AddTo(Targets, dir);
 
     }
     public void LoadCalibration(string? path = null, bool? invert = null)
@@ -457,11 +481,12 @@ public sealed partial class EarLabSession : IDisposable
         }
     }
 
-    public void SetEq(IReadOnlyList<EqBand> bands, double preampDb, string source, bool autoPreamp = false, bool autoSave = true, bool pushUndo = true, bool manualEdit = false)
+    public void SetEq(IReadOnlyList<EqBand> bands, double preampDb, string source, bool autoPreamp = false, bool autoSave = true, bool pushUndo = true, bool manualEdit = false, string fittedTargetName = "")
     {
         if (pushUndo) PushUndoSnapshot();
         if (manualEdit)
         {
+            if (bands.Count > 0) fittedTargetName = FittedTargetName;
             // 编辑器中已有的拟合段与滑杆段不应成为新的手调段。
             var generated = CurrentBands.Where(b => !ManualBands.Any(m => SameBand(b, m))).ToList();
             AbcdSlots[ActiveAbcdSlot].ManualBands = bands.Where(b => !generated.Any(g => SameBand(b, g))).Select(b => b.Clone()).ToList();
@@ -473,6 +498,7 @@ public sealed partial class EarLabSession : IDisposable
         StereoMatchEnabled = false;
         CurrentPreampDb = autoPreamp && CurrentBands.Count > 0 ? EqMath.ComputeSafePreampDb(CurrentBands.Where(b => b.Enabled).ToList(), 48000) : preampDb;
         CurrentEqSource = source;
+        FittedTargetName = fittedTargetName;
         Verification = null;
         SyncAudioEnginesEq();
         EqChanged?.Invoke();
@@ -491,7 +517,7 @@ public sealed partial class EarLabSession : IDisposable
         double preampDb,
         double recommendedBalanceDb,
         string source,
-        bool autoSave = true, bool pushUndo = true)
+        bool autoSave = true, bool pushUndo = true, string fittedTargetName = "")
     {
         if (pushUndo) PushUndoSnapshot();
         CurrentBands = sharedBands.Take(20).Select(b => b.Clone()).ToList();
@@ -501,6 +527,7 @@ public sealed partial class EarLabSession : IDisposable
         ChannelBalanceDb = Math.Clamp(recommendedBalanceDb, -4, 4);
         CurrentPreampDb = preampDb;
         CurrentEqSource = source;
+        FittedTargetName = fittedTargetName;
         Verification = null;
         SyncAudioEnginesEq();
         EqChanged?.Invoke();
@@ -608,6 +635,7 @@ public sealed partial class EarLabSession : IDisposable
         ChannelBalanceDb,
         CurrentPreampDb,
         CurrentEqSource,
+        FittedTargetName,
         new Dictionary<string, double>(ToneSliderGains, StringComparer.OrdinalIgnoreCase),
         ManualBands.Select(b => b.Clone()).ToList(), Verification, AbcdSlots[ActiveAbcdSlot].Name);
 
@@ -624,6 +652,7 @@ public sealed partial class EarLabSession : IDisposable
             ChannelBalanceDb = s.ChannelBalanceDb;
             CurrentPreampDb = s.PreampDb;
             CurrentEqSource = s.EqSource;
+            FittedTargetName = s.FittedTargetName;
             ToneSliderGains = new Dictionary<string, double>(s.ToneSliderGains, StringComparer.OrdinalIgnoreCase);
             Verification = s.Verification;
             AbcdSlots[ActiveAbcdSlot].ManualBands = s.ManualBands;
@@ -639,7 +668,7 @@ public sealed partial class EarLabSession : IDisposable
     private static bool SnapshotsEqual(EditSnapshot a, EditSnapshot b)
     {
         if (a.TargetId != b.TargetId || a.StereoMatchEnabled != b.StereoMatchEnabled || Math.Abs(a.ChannelBalanceDb - b.ChannelBalanceDb) > 1e-6) return false;
-        if (Math.Abs(a.PreampDb - b.PreampDb) > 1e-6 || a.EqSource != b.EqSource) return false;
+        if (Math.Abs(a.PreampDb - b.PreampDb) > 1e-6 || a.EqSource != b.EqSource || a.FittedTargetName != b.FittedTargetName) return false;
         if (a.Bands.Count != b.Bands.Count || a.ToneSliderGains.Count != b.ToneSliderGains.Count) return false;
         for (int i = 0; i < a.Bands.Count; i++)
             if (a.Bands[i].Type != b.Bands[i].Type || Math.Abs(a.Bands[i].Frequency - b.Bands[i].Frequency) > 1e-6 ||
@@ -707,7 +736,7 @@ public sealed partial class EarLabSession : IDisposable
         RightBands = RightBands.Select(b => b.Clone()).ToList(),
         StereoMatchEnabled = StereoMatchEnabled,
         ChannelBalanceDb = ChannelBalanceDb,
-        CurrentPreampDb = CurrentPreampDb, CurrentEqSource = CurrentEqSource,
+        CurrentPreampDb = CurrentPreampDb, CurrentEqSource = CurrentEqSource, FittedTargetName = FittedTargetName,
         ToneSliderGains = new Dictionary<string, double>(ToneSliderGains, StringComparer.OrdinalIgnoreCase),
         SavedVersion = SavedVersion, Left = Left, Right = Right, CalibrationInvert = true, Verification = Verification,
         AbcdSlots = AbcdSlots, ActiveAbcdSlot = ActiveAbcdSlot,
@@ -790,6 +819,11 @@ public sealed partial class EarLabSession : IDisposable
         LeftHistory = pf.LeftHistory?.ToList() ?? new(); RightHistory = pf.RightHistory?.ToList() ?? new();
         ActiveAbcdSlot = legacy ? 0 : Math.Clamp(pf.ActiveAbcdSlot < 0 ? 0 : pf.ActiveAbcdSlot, 0, 3);
         EnsureAbcdSlots();
+        foreach (var slot in AbcdSlots)
+            slot.FittedTargetName ??= LegacyFittedName(slot.TargetId,slot.TargetName,slot.Source,slot.Verification);
+        var active = AbcdSlots[ActiveAbcdSlot];
+        FittedTargetName = pf.FittedTargetName ?? LegacyFittedName(TargetId,
+            active.TargetId == TargetId ? active.TargetName : "", CurrentEqSource, Verification);
         Left = pf.Left; Right = pf.Right;
         if (Left != null && LeftHistory.All(m => m.Timestamp != Left.Timestamp)) LeftHistory.Add(Left);
         if (Right != null && RightHistory.All(m => m.Timestamp != Right.Timestamp)) RightHistory.Add(Right);
@@ -809,7 +843,7 @@ public sealed partial class EarLabSession : IDisposable
                     Left = slot.Left, Right = slot.Right, ActiveAbcdSlot = 0, AbcdSlots = new() { copy },
                     TargetId = slot.TargetId, CurrentBands = slot.Bands, LeftBands = slot.LeftBands,
                     RightBands = slot.RightBands, CurrentPreampDb = slot.PreampDb, ChannelBalanceDb = slot.ChannelBalanceDb,
-                    StereoMatchEnabled = slot.StereoMatchEnabled, CurrentEqSource = slot.Source,
+                    StereoMatchEnabled = slot.StereoMatchEnabled, CurrentEqSource = slot.Source, FittedTargetName = slot.FittedTargetName,
                     Verification = slot.Verification, ToneSliderGains = slot.ToneSliderGains
                 });
             }
@@ -899,6 +933,7 @@ public sealed partial class EarLabSession : IDisposable
         if (!string.IsNullOrWhiteSpace(name)) slot.Name = name!.Trim();
         else if (!hadCustomName) slot.Name = ActiveTarget?.Name ?? (TargetId.Length > 0 ? "曲线不可用" : CurrentBands.Count > 0 || CurrentPreampDb != 0 ? "手动调音" : "原声");
         slot.TargetId = TargetId; slot.TargetName = ActiveTarget?.Name ?? "";
+        slot.FittedTargetName = FittedTargetName;
         slot.Bands = CurrentBands.Take(20).Select(b => b.Clone()).ToList();
         slot.LeftBands = LeftBands.Take(20).Select(b => b.Clone()).ToList();
         slot.RightBands = RightBands.Take(20).Select(b => b.Clone()).ToList();
@@ -964,6 +999,7 @@ public sealed partial class EarLabSession : IDisposable
         try
         {
             TargetId = slot.TargetId;
+            FittedTargetName = slot.FittedTargetName ?? "";
             CurrentBands = slot.Bands.Take(20).Select(b => b.Clone()).ToList();
             LeftBands = slot.LeftBands?.Take(20).Select(b => b.Clone()).ToList() ?? new List<EqBand>();
             RightBands = slot.RightBands?.Take(20).Select(b => b.Clone()).ToList() ?? new List<EqBand>();

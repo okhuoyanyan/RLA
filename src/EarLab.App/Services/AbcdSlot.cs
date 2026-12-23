@@ -11,6 +11,7 @@ public sealed class AbcdSlot
     public string Name { get; set; } = "";
     public string TargetId { get; set; } = "";
     public string TargetName { get; set; } = "";
+    public string? FittedTargetName { get; set; }
     public List<EqBand> ManualBands { get; set; } = new();
     public List<EqBand> Bands { get; set; } = new();
     public List<EqBand> LeftBands { get; set; } = new();

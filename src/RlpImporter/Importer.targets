@@ -1,0 +1,33 @@
+<Project>
+  <!-- 使用 Windows 随附的 .NET Framework。在构建 RLA 时编译一次独立的、小型导入程序。 -->
+  <PropertyGroup>
+    <RlpFx>$(SystemRoot)\Microsoft.NET\Framework\v4.0.30319</RlpFx>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)PresetResource.cs" Link="Services\PresetResource.cs" />
+    <RlpImporterSource Include="$(MSBuildThisFileDirectory)*.cs" />
+    <RlpImporterReference Include="$(RlpFx)\mscorlib.dll;$(RlpFx)\System.dll;$(RlpFx)\System.Core.dll;$(RlpFx)\System.Windows.Forms.dll;$(RlpFx)\System.Drawing.dll;$(RlpFx)\System.Runtime.Serialization.dll;$(RlpFx)\System.Net.Http.dll;$(RlpFx)\System.Xml.dll" />
+  </ItemGroup>
+
+  <Target Name="CompileRlpImporter" BeforeTargets="AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('$(RlpFx)\mscorlib.dll')" Text="构建独立 RLP 导入程序需要 Windows .NET Framework 4.8。" />
+    <PropertyGroup>
+      <RlpOut>$(IntermediateOutputPath)RlpImporter\</RlpOut>
+    </PropertyGroup>
+    <MakeDir Directories="$(RlpOut)" />
+    <WriteLinesToFile File="$(RlpOut)Preset.bin" Lines="$([System.String]::Copy('RLA16-EMPTY-RESOURCE-1-2E8C43DA').PadRight(8256,'_'))" Encoding="UTF-8" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <RlpSlot Include="$(RlpOut)Preset.bin">
+        <LogicalName>Rla.EqPreset</LogicalName>
+      </RlpSlot>
+    </ItemGroup>
+    <Csc Sources="@(RlpImporterSource)" References="@(RlpImporterReference)" Resources="@(RlpSlot)"
+         NoConfig="true" NoStandardLib="true" CodePage="65001" LangVersion="7.3" Optimize="true"
+         Deterministic="true" Platform="anycpu" TargetType="winexe" OutputAssembly="$(RlpOut)RlpImporter.exe"
+         Win32Icon="$(MSBuildProjectDirectory)\Assets\RLA.ico" Win32Manifest="$(MSBuildThisFileDirectory)app.manifest" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(RlpOut)RlpImporter.exe" LogicalName="Rla.RlpImporter.Template" WithCulture="false" />
+      <FileWrites Include="$(RlpOut)Preset.bin;$(RlpOut)RlpImporter.exe" />
+    </ItemGroup>
+  </Target>
+</Project>

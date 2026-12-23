@@ -292,6 +292,8 @@ public static class GuidedAutoRunner
     internal static MeasurementResult MergeSweepRepeats(EarLabSession session, List<MeasurementResult> captures)
     {
         var first = captures[0];
+        if (captures.Any(c => c.MeasurementRig != first.MeasurementRig))
+            throw new InvalidOperationException("连测的人工耳档案不一致，无法合并。");
         if (captures.Any(c => c.AnalysisMethod != first.AnalysisMethod))
             throw new InvalidOperationException("连测的扫频分析方法不一致，无法合并。");
         int fs = first.CaptureSampleRate > 0 ? first.CaptureSampleRate : first.OutputSampleRate;
@@ -350,6 +352,7 @@ public static class GuidedAutoRunner
 
         var merged = new MeasurementResult
         {
+            MeasurementRig = first.MeasurementRig,
             Side = first.Side,
             ModeCode = first.ModeCode,
             ModeLabel = $"{first.ModeLabel} ({captures.Count}次平均)",
@@ -461,6 +464,9 @@ public static class GuidedAutoRunner
 
     public static bool IsUsable(MeasurementResult? m) => m != null && m.HasSignal && !m.Clipping && m.Quality != "NeedsRetake" && m.SmoothCalibrated.Count > 0;
 
+    internal static bool CanVerifyRig(EarLabSession session) =>
+        new[] { session.Left, session.Right }.Where(IsUsable).All(m => m!.MeasurementRig == session.CurrentRig);
+
     public const double FitToleranceDb = 1.0;
     private const int MaxVerifyRounds = 3;
     private static string _lastVerifyError = "";
@@ -475,12 +481,34 @@ public static class GuidedAutoRunner
             if (IsUsable(session.Left)) valid.Add(session.Left!);
             if (IsUsable(session.Right)) valid.Add(session.Right!);
             if (valid.Count == 0) return new GuidedFitOutcome { Success = false, Message = "还没有可用的测量结果。" };
-            var target = session.ActiveTarget ?? session.Targets.FirstOrDefault(t => t.Id == "harman-ie-2019") ?? session.Targets.FirstOrDefault();
-            if (target == null) return new GuidedFitOutcome { Success = false, Message = "没有找到目标曲线，请在「调音目标」里检查。" };
-            session.SetActiveTarget(target.Id);
+            var target = session.ActiveTarget;
+            if (target == null) return new GuidedFitOutcome { Message = "请先选择与实测人工耳匹配的目标曲线。" };
+            var decision = RigCompatibility.Evaluate(session, target);
+            if (!decision.CanAutoFit) return new GuidedFitOutcome { Message = decision.Reason };
+            if (runAcousticVerification && !CanVerifyRig(session))
+                return new GuidedFitOutcome { Message = "当前人工耳档案与原测量不一致，请接回原设备或重新测量。" };
+
+            var owner = session.AbcdSlots[session.ActiveAbcdSlot];
+            var left = session.Left;
+            var right = session.Right;
+            void CheckFitContext()
+            {
+                ct.ThrowIfCancellationRequested();
+                if (session.AbcdSlots[session.ActiveAbcdSlot] != owner || session.ActiveTarget != target ||
+                    session.Left != left || session.Right != right || !RigCompatibility.Evaluate(session, target).CanAutoFit ||
+                    (runAcousticVerification && !CanVerifyRig(session)))
+                    throw new MissingVerificationSignal("方案、目标或测量条件已改变，已停止拟合。");
+            }
 
             var measured = AverageCurves(valid, m => m.SmoothCalibrated);
-            var evaluationTarget = effectiveTargetPoints != null && effectiveTargetPoints.Count > 0 ? effectiveTargetPoints.ToList() : target.Points.ToList();
+            // 只允许从已核实的当前标准生成听感偏移，避免其他体系的曲线借用当前标准的身份。
+            var evaluationTarget = toneSliderGains is { Count: > 0 }
+                ? ToneSliderLibrary.Apply(target.Points, toneSliderGains) : target.Points.ToList();
+            if (effectiveTargetPoints is { Count: > 0 } &&
+                (effectiveTargetPoints.Count != evaluationTarget.Count ||
+                 effectiveTargetPoints.Where((p, i) => p.Frequency != evaluationTarget[i].Frequency ||
+                     p.ValueDb != evaluationTarget[i].ValueDb).Any()))
+                return new GuidedFitOutcome { Message = "拟合曲线与当前目标及听感设置不一致，已停止拟合。" };
             string evaluationName = string.IsNullOrWhiteSpace(effectiveTargetName) ? target.Name : effectiveTargetName!;
             int requested = session.Settings.FitBands is 5 or 10 or 20 ? session.Settings.FitBands : 20;
             var opts = new EqFitOptions { MaxBands = requested, SampleRate = 48000, FMin = 30, FMax = 10000, FillBands = true, ExtraBandMinImprovementDb = 0 };
@@ -492,17 +520,19 @@ public static class GuidedAutoRunner
             if (!runAcousticVerification)
             {
                 progress?.Invoke($"正在拟合 {requested} 段 EQ…");
+                CheckFitContext();
                 var instantFit = await Task.Run(() => EqOptimizer.Fit(measured, fitTarget, opts), ct);
+                CheckFitContext();
                 string instSource = string.IsNullOrWhiteSpace(sourceLabel) ? $"自动调音（{instantFit.Bands.Count} 段）" : sourceLabel!;
                 if (toneSliderGains != null) session.SetToneSliderGains(toneSliderGains, pushUndo: false, autoSave: false);
                 if (stereoChannelMatch && IsUsable(session.Left) && IsUsable(session.Right))
                 {
                     var (lf, rf, recBal, safePreamp) = EqOptimizer.FitStereoPair(session.Left!.SmoothCalibrated, session.Right!.SmoothCalibrated, evaluationTarget, opts);
-                    session.SetStereoMatchedEq(instantFit.Bands, lf.Bands, rf.Bands, Math.Min(instantFit.PreampDb, safePreamp), recBal, instSource + " · 双耳独立修正", autoSave: true);
+                    session.SetStereoMatchedEq(instantFit.Bands, lf.Bands, rf.Bands, Math.Min(instantFit.PreampDb, safePreamp), recBal, instSource + " · 双耳独立修正", autoSave: true, fittedTargetName: target.Name);
                 }
                 else
                 {
-                    session.SetEq(instantFit.Bands, instantFit.PreampDb, instSource, false, true);
+                    session.SetEq(instantFit.Bands, instantFit.PreampDb, instSource, false, true, fittedTargetName: target.Name);
                 }
                 var instVer = session.SaveVersion("自动拟合方案");
                 session.StatusMessage = $"自动拟合完成：{instantFit.Bands.Count} 段，预测残余 {instantFit.AfterWeightedRmsDb:0.00} dB。";
@@ -517,7 +547,9 @@ public static class GuidedAutoRunner
             {
                 ct.ThrowIfCancellationRequested();
                 progress?.Invoke($"正在拟合 {requested} 段 EQ（第 {round} 轮）…");
+                CheckFitContext();
                 var fit = await Task.Run(() => EqOptimizer.Fit(measured, fitTarget, opts), ct);
+                CheckFitContext();
                 double predRms = EqOptimizer.WeightedRmsDb(EqMath.PredictedCurve(measured, fit.Bands, 48000), evaluationTarget);
                 if (round == 1) round1PredRms = predRms;
                 else if (predRms > round1PredRms + 0.5 || predRms > beforeRms)
@@ -526,7 +558,9 @@ public static class GuidedAutoRunner
                     break;
                 }
                 progress?.Invoke($"正在把 EQ 加到测试信号上做第 {round} 轮实测校验…");
+                CheckFitContext();
                 var capture = await VerifyWithEqAsync(session, fit.Bands, ct, progress);
+                CheckFitContext();
                 if (capture == null)
                 {
                     if (bestFit == null) return new GuidedFitOutcome { Success = false, Message = "自动拟合完成，但把 EQ 加到测试信号后的实测校验未通过：" + (string.IsNullOrWhiteSpace(_lastVerifyError) ? "没有取得有效信号，请确认耳塞装紧、电平可用后重试。" : _lastVerifyError) };
@@ -561,11 +595,11 @@ public static class GuidedAutoRunner
             if (stereoChannelMatch && IsUsable(session.Left) && IsUsable(session.Right))
             {
                 var (lf, rf, recBal, safePreamp) = EqOptimizer.FitStereoPair(session.Left!.SmoothCalibrated, session.Right!.SmoothCalibrated, evaluationTarget, opts);
-                session.SetStereoMatchedEq(bestFit.Bands, lf.Bands, rf.Bands, Math.Min(bestFit.PreampDb, safePreamp), recBal, source + " · 双耳独立修正", autoSave: true);
+                session.SetStereoMatchedEq(bestFit.Bands, lf.Bands, rf.Bands, Math.Min(bestFit.PreampDb, safePreamp), recBal, source + " · 双耳独立修正", autoSave: true, fittedTargetName: target.Name);
             }
             else
             {
-                session.SetEq(bestFit.Bands, bestFit.PreampDb, source, false, true);
+                session.SetEq(bestFit.Bands, bestFit.PreampDb, source, false, true, fittedTargetName: target.Name);
             }
             session.Verification = new AutoTuneVerification
             {

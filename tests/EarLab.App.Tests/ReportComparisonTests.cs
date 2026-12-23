@@ -69,24 +69,24 @@ public sealed class ReportComparisonTests
         var gap=Curve(_=>0);
         gap.RemoveAll(p=>p.Frequency is >2000 and <3500);
         TargetCurve Target(string id,List<CurvePoint> points) =>
-            new(){ Id=id,Name=id,Group="入耳参考",Points=points };
+            new(){ Id=id,Name=id,Group="入耳参考",VerifiedSource=true,Points=points };
         TargetCurve[] lib=[Target("oratory1990-ie",flat),Target("harman-ie-2019",flat),
             Target("harman-ie-2016",gap),Target("harman-ie-2017-1",Curve(_=>0,150,6000)),
             Target("innerfidelity-harman-oe-2018",flat),Target("harman-oe-2018",flat)];
-        var results=ReportComparison.Rank(lib,false,flat,null,null);
+        var results=ReportComparison.Rank(lib,false,flat,null,null,RigKind.Iec711);
         Assert.Equal(2,results.Count);
-        Assert.Equal(results.First().Target.Id,ReportComparison.Rank(lib.Reverse(),false,flat,null,null).First().Target.Id);
+        Assert.Equal(results.First().Target.Id,ReportComparison.Rank(lib.Reverse(),false,flat,null,null,RigKind.Iec711).First().Target.Id);
         Assert.Contains("并列",ReportComparison.Sensitivity(results));
-        Assert.Empty(ReportComparison.Rank(lib,true,flat,null,null));
+        Assert.Empty(ReportComparison.Rank(lib,true,flat,null,null,RigKind.Iec711));
     }
 
     [Fact]
     public void ChangingTheCutoffExposesAnUnstableWinner()
     {
         var flat=Curve(_=>0);
-        var a=new TargetCurve{Id="harman-ie-2019",Name="A",Group="入耳参考",Points=Curve(f=>f>6000?15:0)};
-        var b=new TargetCurve{Id="harman-ie-2016",Name="B",Group="入耳参考",Points=Curve(f=>f>1000?3:0)};
-        var results=ReportComparison.Rank([a,b],false,flat,flat,null);
+        var a=new TargetCurve{Id="harman-ie-2019",Name="A",Group="入耳参考",VerifiedSource=true,Points=Curve(f=>f>6000?15:0)};
+        var b=new TargetCurve{Id="harman-ie-2016",Name="B",Group="入耳参考",VerifiedSource=true,Points=Curve(f=>f>1000?3:0)};
+        var results=ReportComparison.Rank([a,b],false,flat,flat,null,RigKind.Iec711);
         Assert.Equal("B",results.First().Target.Name);
         Assert.Contains("排序不稳",ReportComparison.Sensitivity(results));
     }
