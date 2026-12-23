@@ -37,14 +37,15 @@ public class SpeakerAcousticsTests
         int found = RoomAcoustics.LocateTimingChirpSample(buf, chirp);
         Assert.InRange(Math.Abs(found - offset), 0, 2);
 
-        // 验证 2.0->2.1 交界抵消谷识别与旋钮教练建议
+        // 验证 2.0->2.1 交界凹陷不能单独证明反相
         var grid = FrequencyCurve.CreateLogGrid(120, 20, 20000);
         var mains = grid.Select(f => new CurvePoint(f, 0)).ToList();
         var subCombined = grid.Select(f => new CurvePoint(f, f is > 65 and < 95 ? -8.5 : 0)).ToList();
         var coach = SubwooferAlignment.Analyze(mains, subCombined, 80, is20SplitterMode: true);
-        Assert.True(coach.RecommendInvertPolarity);
+        Assert.False(coach.RecommendInvertPolarity);
         Assert.True(coach.CrossoverDipBeforeDb >= 5.0);
-        Assert.Contains("180°", string.Join(" ", coach.ActionSteps));
+        Assert.Contains("无法确定相位", coach.KnobCoachSummary);
+        Assert.Equal(coach.CrossoverDipBeforeDb, coach.CrossoverDipAfterDb);
     }
 
     [Fact]

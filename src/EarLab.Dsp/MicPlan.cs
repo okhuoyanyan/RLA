@@ -119,7 +119,7 @@ public static class MicPlan
         {
             if (string.IsNullOrWhiteSpace(id) ||
                 completed.Any(r => r.Channels.Count != main.Count || !r.Channels.TryGetValue(id, out var m) ||
-                !m.IsUsable || m.ChannelId != id || !double.IsFinite(m.AcousticDelayMs) ||
+                !m.IsUsable || m.ChannelId != id || m.CaptureSetup != first.CaptureSetup || !double.IsFinite(m.AcousticDelayMs) ||
                 !double.IsFinite(m.PeakDb) || !double.IsFinite(m.SnrDb) || !double.IsFinite(m.RelativeSplDb) ||
                 !Valid(m.SmoothCalibrated) || (m.RawCalibrated.Count > 0 && !Valid(m.RawCalibrated))))
                 throw new InvalidOperationException($"{id} 存在缺测或无效曲线，未合并测点。");
@@ -135,6 +135,8 @@ public static class MicPlan
                 ChannelId = id, ChannelName = first.ChannelName, IsUsable = true,
                 Quality = captures.All(c => c.Quality == "Good") ? "Good" : "Usable",
                 SnrDb = captures.Min(c => c.SnrDb), PeakDb = captures.Max(c => c.PeakDb),
+                CalibrationNote = first.CalibrationNote, PointCaptureId = first.PointCaptureId, CaptureSetup = first.CaptureSetup,
+                HasTimingReference = first.HasTimingReference, TimingNote = first.TimingNote,
                 AcousticDelayMs = first.AcousticDelayMs, RelativeSplDb = first.RelativeSplDb,
                 TimeDomain = first.TimeDomain, PhaseDegrees = first.PhaseDegrees,
                 RawCalibrated = Average(captures.Select(c => c.RawCalibrated).ToArray()),

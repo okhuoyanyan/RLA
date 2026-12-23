@@ -124,11 +124,11 @@
                                 <MenuItem Header="导出多声道 Equalizer APO (.txt)…" Click="ExportApoButton_Click"/>
                                 <MenuItem Header="写入 RLP 16组 EQ…" Click="ExportRlpButton_Click"/>
                                 <Separator/>
-                                <MenuItem Header="查看功放延时速查表…" Click="ExportAvrGuideButton_Click"/>
+                                <MenuItem Header="查看功放几何延时估计…" Click="ExportAvrGuideButton_Click"/>
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
-                    <Button Style="{StaticResource PanelGhostButton}" Content="延时速查表" Height="30" FontSize="12" Padding="9,3" Click="ExportAvrGuideButton_Click"/>
+                    <Button Style="{StaticResource PanelGhostButton}" Content="几何延时估计" Height="30" FontSize="12" Padding="9,3" Click="ExportAvrGuideButton_Click"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -156,8 +156,8 @@
                             <Button x:Name="ExpandMapBtn" Style="{StaticResource SmallButton}" Content="放大画布" Padding="8,2" MinHeight="24" FontSize="11" Click="ExpandMapBtn_Click" ToolTip="收起/展开右侧属性栏，让房间图纸占满窗口"/>
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                            <CheckBox x:Name="ShowHeatmapCheck" Content="低频热力" FontSize="11.5" Foreground="{StaticResource GoldBrush}" Margin="0,0,9,0" Checked="OverlayCheck_Changed" Unchecked="OverlayCheck_Changed"/>
-                            <CheckBox x:Name="ShowRefsCheck" Content="第一反射点" IsChecked="True" FontSize="11.5" Foreground="{StaticResource GreenBrush}" Margin="0,0,9,0" Checked="OverlayCheck_Changed" Unchecked="OverlayCheck_Changed"/>
+                            <CheckBox x:Name="ShowHeatmapCheck" Content="低频模拟" ToolTip="按房间几何和边界假设估计驻波分布，实际峰谷需要多点测量核对。" FontSize="11.5" Foreground="{StaticResource GoldBrush}" Margin="0,0,9,0" Checked="OverlayCheck_Changed" Unchecked="OverlayCheck_Changed"/>
+                            <CheckBox x:Name="ShowRefsCheck" Content="第一反射点" ToolTip="镜像声源法预测的几何位置。单个到达时间无法唯一确定反射面。" IsChecked="True" FontSize="11.5" Foreground="{StaticResource GreenBrush}" Margin="0,0,9,0" Checked="OverlayCheck_Changed" Unchecked="OverlayCheck_Changed"/>
                             <CheckBox x:Name="ShowClearanceCheck" Content="墙距标尺" IsChecked="True" FontSize="11.5" Foreground="{StaticResource TextSecondary}" Margin="0,0,9,0" Checked="OverlayCheck_Changed" Unchecked="OverlayCheck_Changed"/>
                             <CheckBox x:Name="ShowScreenCheck" Content="电视/幕布" FontSize="11.5" Foreground="{StaticResource TextMuted}" Checked="OverlayCheck_Changed" Unchecked="OverlayCheck_Changed" ToolTip="在前墙正中显示可选电视/幕布位置参考"/>
                         </StackPanel>
@@ -253,7 +253,7 @@
 
                                 <!-- 装修规划模式直接内嵌一键寻优 -->
                                 <StackPanel x:Name="PlanOptimizerBox" Visibility="Collapsed" Margin="0,2,0,0">
-                                    <Button x:Name="OptimizeBtn" Style="{StaticResource PrimaryButton}" Content="一键寻优最佳摆位（含低频热力图）" MinHeight="36" Padding="12,6" FontSize="12" Click="OptimizePlacement_Click"/>
+                                    <Button x:Name="OptimizeBtn" Style="{StaticResource PrimaryButton}" Content="模拟推荐摆位（含低频热力图）" MinHeight="36" Padding="12,6" FontSize="12" Click="OptimizePlacement_Click"/>
                                     <TextBlock x:Name="OptimizeResultText" Text="" FontSize="11" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                 </StackPanel>
 
@@ -348,7 +348,7 @@
                             <RadioButton x:Name="XRayGuideRadio" Style="{StaticResource TabPillRadio}" Content="3D 测量" IsChecked="True" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
                             <RadioButton x:Name="XRayMapRadio" Style="{StaticResource TabPillRadio}" Content="回声图" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
                             <RadioButton x:Name="XRayEtcRadio" Style="{StaticResource TabPillRadio}" Content="反射脉冲" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
-                            <RadioButton x:Name="XRayRt60Radio" Style="{StaticResource TabPillRadio}" Content="混响 T30" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
+                            <RadioButton x:Name="XRayRt60Radio" Style="{StaticResource TabPillRadio}" Content="衰减 T20/30" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
                             <RadioButton x:Name="XRayBassRadio" Style="{StaticResource TabPillRadio}" Content="低频拖尾" Margin="0,0,4,0" Checked="XRayChartMode_Changed"/>
                             <RadioButton x:Name="XRayFrRadio" Style="{StaticResource TabPillRadio}" Content="频响对比" Checked="XRayChartMode_Changed"/>
                         </WrapPanel>
@@ -397,7 +397,7 @@
                     </Border>
 
                     <Border x:Name="ChartFooter" Grid.Row="2" Background="#0E1B2B" BorderBrush="#233852" BorderThickness="1" CornerRadius="8" Padding="12,7" Margin="0,8,0,0">
-                        <TextBlock x:Name="TimeDomainHeadlineText" Text="尚未扫描：完成一次扫频即可解锁 ETC 早期反射雷达、低频拖尾与过吸音检测。" FontSize="11.5" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="TimeDomainHeadlineText" Text="扫频后可查看主听位早期反射、衰减与清晰度估计。" FontSize="11.5" Foreground="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
                     </Border>
                 </Grid>
             </Border>
@@ -458,7 +458,7 @@
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                     <Button Grid.Column="0" Style="{StaticResource PanelGhostButton}" Content="存为改造前基准" MinHeight="29" FontSize="11.5" Margin="0,0,3,0" Click="SaveBaseline_Click"/>
-                                    <Button Grid.Column="1" Style="{StaticResource PanelGhostButton}" Content="复测并裁决" MinHeight="29" FontSize="11.5" Margin="3,0,0,0" Click="CompareTreatment_Click"/>
+                                    <Button Grid.Column="1" Style="{StaticResource PanelGhostButton}" Content="复测并对比" MinHeight="29" FontSize="11.5" Margin="3,0,0,0" Click="CompareTreatment_Click"/>
                                 </Grid>
                                 <TextBlock x:Name="BaselineStatusText" Text="基准：尚未保存" FontSize="11" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,6,0,4"/>
                                 <TextBlock x:Name="VerdictHeadlineText" Text="" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource GreenBrush}"/>

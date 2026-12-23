@@ -261,6 +261,12 @@ public sealed class SpeakerChannelMeasurement
     public double SnrDb { get; set; }
     public double PeakDb { get; set; }
     public double RelativeSplDb { get; set; }
+    // 相对于同一轮左前定位音的主峰差，非绝对飞行时间。旧项目和无定位数据必须检查有效标志。
+    public Guid PointCaptureId { get; set; }
+    public string CalibrationNote { get; set; } = "";
+    public string CaptureSetup { get; set; } = "";
+    public bool HasTimingReference { get; set; }
+    public string TimingNote { get; set; } = "";
     public double AcousticDelayMs { get; set; }
     public bool IsUsable { get; set; }
     public string Quality { get; set; } = "Good";
@@ -398,7 +404,7 @@ public static class RoomAcoustics
         }).ToList();
     }
 
-    /// <summary>生成高频声学时间基准哨音（4.5–12 kHz 对数短扫频 150 ms），锁定独立时钟相对到达时间。</summary>
+    /// <summary>生成高频声学时间基准哨音（4.5–12 kHz 对数短扫频 150 ms），提供相对时间基准，单次定位无法修正时钟漂移。</summary>
     public static double[] GenerateAcousticTimingChirp(int sampleRate, double amplitude = 0.24)
     {
         return SweepSignal.GenerateLogSweep(sampleRate, 0.15, amplitude, 4500, Math.Min(12000, sampleRate * 0.44), fadeMs: 8);
@@ -421,118 +427,61 @@ public static class RoomAcoustics
         Fourier.Inverse(a, FourierOptions.Matlab);
         int bestIdx = -1;
         double bestMag = 0;
-        for (int i = 0; i < searchLen - chirp.Length / 2; i++)
+        for (int i = 0; i <= searchLen - chirp.Length; i++)
         {
             double mag = Math.Abs(a[i].Real);
             if (mag > bestMag) { bestMag = mag; bestIdx = i; }
         }
+        // 只接受完整定位音。归一化相关防止纯噪声也“匹配”，拒绝强度相近的多重回声。
+        if (bestIdx < 0) return -1;
+        double refEnergy = 0, energy = 0;
+        for (int i = 0; i < chirp.Length; i++)
+        {
+            refEnergy += chirp[i] * chirp[i];
+            energy += captured[bestIdx + i] * captured[bestIdx + i];
+        }
+        if (bestMag < 0.15 * Math.Sqrt(energy * refEnergy)) return -1;
+        for (int i = 0; i <= searchLen - chirp.Length; i++)
+            if (Math.Abs(i - bestIdx) > chirp.Length / 150 && Math.Abs(a[i].Real) > 0.9 * bestMag)
+                return -1;
         return bestIdx;
     }
 }
 
 public static class SubwooferAlignment
 {
-    /// <summary>
-    /// 分频相位对齐工具：分析主箱与低音炮在 45–130 Hz 分频交界区的相位抵消深度，
-    /// 搜索最佳延时（0–24 ms）和是否反相（180°），并输出物理旋钮调整建议。
-    /// </summary>
+    /// <summary>只描述幅度凹陷。归一化曲线不含共同相位或绝对增益信息。</summary>
     public static SubAlignmentAnalysis Analyze(
         IReadOnlyList<CurvePoint> mainsAvg,
         IReadOnlyList<CurvePoint> subOrCombined,
         double crossoverHz = 80.0,
         bool is20SplitterMode = false)
     {
-        var mNorm = FrequencyCurve.NormalizeAt(FrequencyCurve.EnsureSorted(mainsAvg));
+
         var sNorm = FrequencyCurve.EnsureSorted(subOrCombined);
 
         // 1. 检查 45–130 Hz 交界区是否存在明显抵消深谷（以 55–110 Hz 内相对周边均值下凹程度评估）
         double lo = Math.Max(40, crossoverHz * 0.6);
         double hi = Math.Min(140, crossoverHz * 1.65);
+        if (sNorm.Count < 3 || !double.IsFinite(crossoverHz) || hi <= lo ||
+            sNorm[0].Frequency > lo || sNorm[^1].Frequency < hi)
+            return new(0, false, 0, 0, 0, 0, "实测范围未覆盖分频区，无法判断。", []);
         var grid = FrequencyCurve.CreateLogGrid(60, lo, hi);
         double worstDipDb = 0, worstHz = crossoverHz;
-        double boundaryAvg = 0.5 * (FrequencyCurve.InterpolateLog(sNorm, lo) + FrequencyCurve.InterpolateLog(sNorm, hi));
+        double left = FrequencyCurve.InterpolateLog(sNorm, lo);
+        double right = FrequencyCurve.InterpolateLog(sNorm, hi);
         foreach (double f in grid)
         {
             double v = FrequencyCurve.InterpolateLog(sNorm, f);
-            double dip = boundaryAvg - v;
+            double dip = left + (right - left) * Math.Log(f / lo) / Math.Log(hi / lo) - v;
             if (dip > worstDipDb) { worstDipDb = dip; worstHz = f; }
         }
 
-        // 2. 估算低音相对 200–1kHz 主箱基准的能量差（Sub 增益偏高还是偏低）
-        var subGrid = FrequencyCurve.CreateLogGrid(30, 35, 75);
-        var midGrid = FrequencyCurve.CreateLogGrid(30, 200, 1000);
-        double subLevel = subGrid.Average(f => FrequencyCurve.InterpolateLog(sNorm, f));
-        double midLevel = midGrid.Average(f => FrequencyCurve.InterpolateLog(mNorm, f));
-        double gainOffset = subLevel - midLevel; // 目标通常 +2 到 +4 dB（Harman 房间微暖），超过偏离再提醒
-
-        // 3. 当提供独立主箱和独立低音炮曲线时，模拟波形矢量相加找最优延时与正反相
-        double bestDelay = 0;
-        bool bestInvert = false;
-        double afterDip = worstDipDb;
-        if (!is20SplitterMode && mainsAvg.Count > 20 && subOrCombined.Count > 20)
-        {
-            double bestScore = double.MaxValue;
-            foreach (bool inv in new[] { false, true })
-            {
-                for (double dMs = 0; dMs <= 22.0; dMs += 0.5)
-                {
-                    double phasePenalty = 0;
-                    double minSum = double.MaxValue, maxSum = double.MinValue;
-                    foreach (double f in grid)
-                    {
-                        double aMag = Math.Pow(10, FrequencyCurve.InterpolateLog(mainsAvg, f) / 20.0);
-                        double bMag = Math.Pow(10, FrequencyCurve.InterpolateLog(subOrCombined, f) / 20.0);
-                        double phi = 2.0 * Math.PI * f * (dMs / 1000.0) + (inv ? Math.PI : 0.0);
-                        double re = aMag + bMag * Math.Cos(phi);
-                        double im = bMag * Math.Sin(phi);
-                        double sumDb = 20.0 * Math.Log10(Math.Max(1e-6, Math.Sqrt(re * re + im * im)));
-                        minSum = Math.Min(minSum, sumDb);
-                        maxSum = Math.Max(maxSum, sumDb);
-                    }
-                    phasePenalty = maxSum - minSum;
-                    if (phasePenalty < bestScore)
-                    {
-                        bestScore = phasePenalty;
-                        bestDelay = dMs;
-                        bestInvert = inv;
-                    }
-                }
-            }
-            afterDip = Math.Min(worstDipDb, bestScore * 0.45);
-        }
-        else if (worstDipDb >= 4.5)
-        {
-            bestInvert = true;
-            afterDip = worstDipDb * 0.4;
-        }
-
-        var steps = new List<string>();
-        if (worstDipDb >= 4.5)
-        {
-            steps.Add(is20SplitterMode
-                ? $"在 {worstHz:0} Hz 发现约 {worstDipDb:0.0} dB 分频抵消凹陷：请将低音炮背面「相位开关」拨到 180°（或微调旋钮），然后点「5秒复测验证」。"
-                : $"在 {worstHz:0} Hz 存在分频抵消：建议对低音炮使用 {(bestInvert ? "反相 180° + " : "")}延时 {bestDelay:0.0} ms（相当于调近约 {bestDelay * 0.343:0.00} m）。");
-        }
-        else
-        {
-            steps.Add($"主箱与低音炮在 {crossoverHz:0} Hz 附近衔接平顺（波动 {worstDipDb:0.0} dB），相位无需大动。");
-        }
-
-        if (gainOffset > 5.5)
-            steps.Add($"低音炮偏响约 +{gainOffset - 3.0:0.0} dB：建议先把低音炮背面「Volume / Gain 旋钮」逆时针调小约 1–2 格。");
-        else if (gainOffset < -1.5)
-            steps.Add($"低音炮偏轻约 {-gainOffset + 2.0:0.0} dB：建议先把低音炮「Volume / Gain 旋钮」顺时针调大一格，或把炮背分频旋钮拧到 {crossoverHz:0}–100 Hz。");
-        else
-            steps.Add($"低音炮与主箱声压比例（相对中频 {gainOffset:+0.0;-0.0} dB）已在理想甜蜜区间。");
-
-        string summary = worstDipDb >= 4.5
-            ? $"检测到 {worstHz:0} Hz 交界抵消谷 ({worstDipDb:0.0} dB)，建议{(bestInvert ? "先切换 180° 反相" : $"调整延时 {bestDelay:0.0} ms")}再联合拟合。"
-            : "主箱与低音炮交界相位与声压基本对齐，可直接执行自动房间均衡。";
-
-        return new SubAlignmentAnalysis(
-            Math.Round(bestDelay, 2), bestInvert, Math.Round(gainOffset, 1),
-            Math.Round(worstDipDb, 1), Math.Round(afterDip, 1), Math.Round(worstHz, 0),
-            summary, steps);
+        string summary = (is20SplitterMode ? "联合响应" : "低音通道") +
+            $"在 {worstHz:0} Hz 附近相对两端连线下凹 {worstDipDb:0.0} dB。仅凭幅度无法确定相位、延时或增益。";
+        // 保留历史字段用于反序列化，不预测调节后改善量。
+        return new(0, false, 0, Math.Round(worstDipDb, 1), Math.Round(worstDipDb, 1), Math.Round(worstHz),
+            summary, ["保持麦克风和音量不变，分别测量主箱、低音炮及两者一起发声的曲线，再比较分频区。"]);
     }
 }
 
@@ -597,19 +546,28 @@ public static class RoomEqOptimizer
         double fMin = 25,
         double fMax = 14000)
     {
-        var mNorm = FrequencyCurve.NormalizeAt(FrequencyCurve.EnsureSorted(measured));
-        var tNorm = FrequencyCurve.NormalizeAt(FrequencyCurve.EnsureSorted(target));
-        // 混合平滑：低频保留 1/12 oct 细节打驻波峰，高频使用 1/3 oct 平滑避开梳状滤波误判
-        var mLow = FrequencyCurve.SmoothFractionalOctave(mNorm, 12);
-        var mHigh = FrequencyCurve.SmoothFractionalOctave(mNorm, 3);
-        var grid = FrequencyCurve.CreateLogGrid(360, 20, 20000);
+        var m = FrequencyCurve.EnsureSorted(measured);
+        var t = FrequencyCurve.EnsureSorted(target);
+        double lo = Math.Max(m[0].Frequency, t[0].Frequency);
+        double hi = Math.Min(m[^1].Frequency, t[^1].Frequency);
+        fMin = Math.Max(fMin, lo);
+        fMax = Math.Min(fMax, Math.Min(hi, sampleRate * .45));
+        if (fMin >= fMax) throw new ArgumentException("实测与目标曲线没有可拟合的共同频段。");
+        double anchor = Math.Clamp(hi < 500 ? 80 : 1000, lo, hi);
+        var mNorm = FrequencyCurve.NormalizeAt(m, anchor);
+        var tNorm = FrequencyCurve.NormalizeAt(t, anchor);
+        var mLow = FrequencyCurve.SmoothFractionalOctaveOnGrid(mNorm, 12);
+        var mHigh = FrequencyCurve.SmoothFractionalOctaveOnGrid(mNorm, 3);
+        var grid = FrequencyCurve.CreateLogGrid(360, lo, hi);
         var blended = new List<CurvePoint>(grid.Length);
+        var observed = new List<CurvePoint>(grid.Length);
         foreach (double f in grid)
         {
             double loVal = FrequencyCurve.InterpolateLog(mLow, f);
             double hiVal = FrequencyCurve.InterpolateLog(mHigh, f);
             double alpha = Math.Clamp((Math.Log2(f) - Math.Log2(schroederHz * 0.8)) / Math.Log2(2.0), 0, 1);
             double mv = loVal * (1 - alpha) + hiVal * alpha;
+            observed.Add(new(f, mv));
             double tv = FrequencyCurve.InterpolateLog(tNorm, f);
             // 安全护栏：房间深谷（测量低于目标 5.5 dB 以上）不做大倍增推，以免拟合出危险正增益
             double diff = tv - mv;
@@ -619,7 +577,7 @@ public static class RoomEqOptimizer
 
         // 低频切峰深达 -15 dB，深谷提升上限 +4.5 dB（避免过载失真）
         int fsInt = (int)Math.Clamp(sampleRate, 8000, 192000);
-        var opt = EqOptimizer.Fit(mLow, blended, new EqFitOptions
+        var opt = EqOptimizer.Fit(observed, blended, new EqFitOptions
         {
             MaxBands = Math.Clamp(maxBands, 4, 20),
             SampleRate = fsInt,
@@ -629,7 +587,7 @@ public static class RoomEqOptimizer
             MaxTotalCutDb = 15.0,
             FillBands = false,
             ExtraBandMinImprovementDb = 0.08
-        });
+        }, referenceHz: anchor);
 
         // Schroeder 以上高频 Q 值柔和化（<= 2.0），防止刺耳细窄峰
         var safeBands = opt.Bands.Select(b =>
@@ -642,13 +600,13 @@ public static class RoomEqOptimizer
         double safePreamp = EqMath.ComputeSafePreampDb(safeBands, fsInt);
         var effect = EqMath.EffectCurve(safeBands, fsInt, grid.Length);
         var pred = mNorm.Select(p => new CurvePoint(p.Frequency, p.ValueDb + FrequencyCurve.InterpolateLog(effect, p.Frequency))).ToList();
-        double afterRms = EqOptimizer.WeightedRmsDb(pred, tNorm);
+        double Error(List<CurvePoint> response) => EqOptimizer.WeightedRmsDb(response, tNorm, fMin, fMax, anchor);
         return new EqFitResult
         {
             Bands = safeBands,
             PreampDb = safePreamp,
-            BeforeWeightedRmsDb = opt.BeforeWeightedRmsDb,
-            AfterWeightedRmsDb = afterRms,
+            BeforeWeightedRmsDb = Error(mNorm),
+            AfterWeightedRmsDb = Error(pred),
             MaxRequestedBands = maxBands,
             FittedCurve = pred
         };
@@ -717,7 +675,7 @@ public static class MultiChannelApoExporter
             sb.AppendLine($"# --- {ch.Name} ({ch.Id}) ---");
             sb.AppendLine($"Channel: {apoCh}");
             if (delays.TryGetValue(ch.Id, out var d) && d.DelayMs >= 0.05)
-                sb.AppendLine($"Delay: {d.DelayMs.ToString("0.00", Inv)} ms");
+                sb.AppendLine($"# Geometry estimate at 343 m/s, not measured arrival time.\nDelay: {d.DelayMs.ToString("0.00", Inv)} ms");
             if (channelEqs.TryGetValue(ch.Id, out var bands) && bands.Count > 0)
             {
                 int idx = 1;

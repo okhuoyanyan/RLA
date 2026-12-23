@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:EarLab.App.Controls"
+        xmlns:views="clr-namespace:EarLab.App.Views"
         Title="时域 / CSD 瀑布图分析 · RLA" Width="1180" Height="920" MinWidth="920" MinHeight="680"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResizeWithGrip"
         Style="{StaticResource DarkDialogStyle}">
@@ -9,7 +10,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel Grid.Row="0">
             <TextBlock Text="时域 / CSD 瀑布图分析" FontSize="23" FontWeight="Bold"/>
-            <TextBlock Text="查看声音在脉冲峰值后如何衰减。两档预设与报告使用相同算法，这里可分耳查看。" FontSize="12" Foreground="#A8B9CC" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            <TextBlock Text="逐耳切换响应，共用相同的时间窗、频带与归一方式。最小相位参考显示幅频起伏本身可带来的拖尾，过剩相位用于复核其余时间结构。" FontSize="12" Foreground="#A8B9CC" Margin="0,4,0,0" TextWrapping="Wrap"/>
         </StackPanel>
         <StackPanel Grid.Row="1" Margin="0,12,0,0">
             <DockPanel>
@@ -17,7 +18,7 @@
                 <ComboBox x:Name="SideCombo" Width="80" Margin="7,0,16,0" SelectionChanged="Option_Changed"/>
                 <RadioButton x:Name="HighPreset" GroupName="Band" Style="{StaticResource SegmentedRadio}" Content="中高频 · 5 ms" IsChecked="True" Padding="18,7" Margin="0,0,6,0" Click="Preset_Click"/>
                 <RadioButton x:Name="BassPreset" GroupName="Band" Style="{StaticResource SegmentedRadio}" Content="低频 · 40 ms" Padding="18,7" Margin="0,0,16,0" Click="Preset_Click"/>
-                <TextBlock Text="自选时间窗" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
+                <TextBlock Text="滑动跨度" ToolTip="切片开始时刻的范围。每个切片实际使用的窗长在图下标出。" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
                 <ComboBox x:Name="SpanCombo" Width="105" Margin="7,0,15,0" SelectionChanged="Span_Changed">
                     <ComboBoxItem Content="跟随预设" Tag="0" IsSelected="True"/>
                     <ComboBoxItem Content="5 ms" Tag="5"/>
@@ -28,6 +29,11 @@
                 <TextBlock x:Name="HeaderInfoText" FontSize="13" FontWeight="SemiBold" Foreground="#79E8D9" TextAlignment="Right" VerticalAlignment="Center" TextWrapping="Wrap"/>
             </DockPanel>
             <WrapPanel Margin="0,10,0,0">
+                <ComboBox x:Name="ResponseCombo" Width="162" Margin="0,0,14,0" SelectionChanged="Option_Changed" SelectedIndex="0">
+                    <ComboBoxItem Content="实测脉冲"/>
+                    <ComboBoxItem Content="同幅最小相位参考"/>
+                    <ComboBoxItem Content="过剩相位副本"/>
+                </ComboBox>
                 <RadioButton x:Name="View3DRadio" GroupName="View" Style="{StaticResource SegmentedRadio}" Content="3D 瀑布图" IsChecked="True" Padding="10,4" Margin="0,0,4,0" Checked="View_Changed"/>
                 <RadioButton x:Name="View2DRadio" GroupName="View" Style="{StaticResource SegmentedRadio}" Content="2D 热力图" Padding="10,4" Margin="0,0,20,0" Checked="View_Changed"/>
                 <TextBlock Text="动态范围" FontSize="12" Foreground="#9CB2C8" VerticalAlignment="Center"/>
@@ -53,8 +59,20 @@
                 </Border>
                 <Border Background="#0F2132" BorderBrush="#2A4D6A" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
                     <StackPanel>
-                        <TextBlock Text="群延迟（ms，相对 1 kHz；受平滑/相位参考影响）" FontSize="12" FontWeight="SemiBold" Foreground="#C7D8EA" Margin="4,2,4,0"/>
-                        <controls:FrequencyChart x:Name="GroupDelayChart" Height="220" EmptyText="M1 扫频才有时域相位数据"/>
+                        <TextBlock x:Name="PhaseInfoText" FontSize="12" Foreground="#C7D8EA" Margin="4,2,4,0" TextWrapping="Wrap"/>
+                        <views:TimeDiagnosticPlot x:Name="PhasePlot" Height="192"/>
+                        <TextBlock x:Name="ImpulseTitle" FontSize="12" Foreground="#C7D8EA" Margin="4,8,4,0"/>
+                        <views:TimeDiagnosticPlot x:Name="ImpulsePlot" Height="142"/>
+                        <Expander x:Name="AnglePanel" Header="过剩相位角（°）及读图说明" IsExpanded="False">
+                            <StackPanel>
+                                <TextBlock Text="相位角表示各频率的波处在一个周期的什么位置。以实测脉冲峰为时间零点，减去同幅最小相位参考的相位，得到过剩相位角。这里没有扣除中频延迟基准。" FontSize="12" Foreground="#C7D8EA" TextWrapping="Wrap" Margin="4,6,4,0"/>
+                                <views:TimeDiagnosticPlot x:Name="AngleChart" Height="192"/>
+                                <TextBlock Text="角度在 ±180° 处折返，折返处断线，弱信号处留空。群延迟是展开相位对角频率的负导数，即看相位随频率变化的斜率。整体反相可相差 180°，斜率仍为零。单看角度或折返无法判断失真或拖尾。" FontSize="12" Foreground="#C7D8EA" TextWrapping="Wrap" Margin="4,0,4,8"/>
+                            </StackPanel>
+                        </Expander>
+                        <Expander Header="存档群延迟（ms，相对 1 kHz，受平滑影响，仅显示可靠段）">
+                            <views:TimeDiagnosticPlot x:Name="GroupDelayChart" Height="192"/>
+                        </Expander>
                     </StackPanel>
                 </Border>
                 <Border Background="#0D1928" BorderBrush="#263B53" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">

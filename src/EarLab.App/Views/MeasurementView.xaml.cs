@@ -220,8 +220,9 @@ public partial class MeasurementView : UserControl
         var lines = new List<string>();
         foreach (var (side, m) in items)
         {
-            lines.Add($"{side}：峰值 {m.PeakDb:0.0} dBFS · 信噪比 {m.SnrDb:0.0} dB · {m.ModeCode} · {m.Quality}");
-            lines.AddRange(m.Warnings.Where(w => !w.StartsWith("质量：", StringComparison.Ordinal)));
+            lines.Add($"{side}峰值 {m.PeakDb:0.0} dBFS · 估计信噪比 {CsdInput.DiagnosticSnr(m):0.0} dB{(CsdInput.LegacyGain(m) ? "（已扣除旧版理论增益）" : "")} · {m.ModeCode} · {QualLabel(m.Quality)}");
+            if (m.NoiseRms20HzTo20KHzDb is double bandNoise && double.IsFinite(bandNoise))
+                lines.Add($"播放前底噪（dBFS） · 全频 {m.NoiseFloorDb:0.0} · 20 Hz–20 kHz {bandNoise:0.0}");
         }
         if (_session.Left != null && _session.Right != null)
         {
@@ -229,12 +230,12 @@ public partial class MeasurementView : UserControl
                 lines.Add("注意：左右耳使用了不同的输出链，对比前请确认这是有意切换。");
             if (_session.Left.ModeCode != _session.Right.ModeCode)
                 lines.Add("注意：左右耳使用了不同测量模式（M1/M2），左右差包含方法差异。");
-            var avgL = FrequencyCurve.NormalizeAt(_session.Left.SmoothCalibrated);
-            var avgR = FrequencyCurve.NormalizeAt(_session.Right.SmoothCalibrated);
-            double rmsDiff = FrequencyCurve.RmsDifference(avgL, avgR, 100, 8000);
-            lines.Add($"左右差（100 Hz–8 kHz RMS，归一后）：{rmsDiff:0.00} dB" + (rmsDiff > 1.5 ? " —— 偏大，先检查佩戴/线材/转接，不要急着手调。" : ""));
+            if (MeasurementReview.ShapeDifference(_session.Left,_session.Right) is double diff)
+                lines.Add($"左右形状误差（100 Hz–8 kHz，扣除平均电平差）{diff:0.00} dB" +
+                    (diff > 3.5 ? "。建议检查佩戴深度和接线。" : ""));
+            else lines.Add("两耳的有效频段或测量条件不一致，暂不比较左右形状。");
         }
-        var allWarn = items.SelectMany(i => i.m.Warnings).Distinct().ToList();
+        var allWarn = items.SelectMany(i => i.m.Warnings).Where(w=>!w.Contains("IR 底噪约")).Distinct().ToList();
         WarningText.Text = string.Join("\n", lines.Concat(allWarn).Distinct());
     }
 
@@ -345,7 +346,8 @@ public partial class MeasurementView : UserControl
             if (!GuidedAutoRunner.IsUsable(result))
             {
                 StatusText.Text = result.Clipping ? "输入过强，请降低电平后重测。已保留原数据。" :
-                    "测量未通过。请检查接线、密封和底噪后重测，原数据已保留。";
+                    GuidedAutoRunner.SealRetakeMessage(result, side == ChannelSide.Left ? "左耳" : "右耳")
+                    ?? "测量未通过。请检查接线、密封和底噪后重测，原数据已保留。";
                 return;
             }
             // 从实际完成的这一组配对，不能从上个项目或旧报告取回另一耳。

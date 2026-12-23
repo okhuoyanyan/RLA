@@ -26,28 +26,30 @@ internal sealed partial class ReportArtwork
     private static int FeatureHeight(HeadphoneInspectionSummary s)
     {
         int content=s.TargetCurve==null ? s.Bands.Count*RowHeight : ListeningHeight(s.Highlights);
-        return content==0 ? 0 : 92+content;
+        return content==0 ? 0 : 78+content;
     }
 
-    private void DrawFeatures(HeadphoneInspectionSummary s)
+    private void DrawFeatures(HeadphoneInspectionSummary s,int y)
     {
         if (FeatureHeight(s)==0) return;
-        Rule(48,733,852,733);
+        Rule(48,y,852,y);
         if (s.TargetCurve==null)
         {
-            Text("频段分布",48,757,30,White,true);
-            Text("实测均值   /   相对 1 kHz",852,767,20,Muted,false,530,true);
+            Text("频段分布",48,y+15,30,White,true);
+            Text("实测均值   /   相对 1 kHz",852,y+25,20,Muted,false,530,true);
+            dc.PushTransform(new TranslateTransform(0,y+76));
             for(int i=0;i<s.Bands.Count;i++) BandRow(i,s.Bands[i]);
+            dc.Pop();
             return;
         }
-        Text("听感倾向",48,757,30,White,true);
-        Text("根据频响推测   /   相对参考的频段均值",852,767,20,Muted,false,530,true);
-        DrawListening(s.Highlights,814);
+        Text("听感取向",48,y+15,30,White,true);
+        Text("由频响推断    /    偏差相对图示参考",852,y+25,19,Muted,false,530,true);
+        DrawListening(s.Highlights,y+74);
     }
 
     private void DrawListening(IReadOnlyList<ListeningInsight> rows,int y)
     {
-        // 每组共用列宽。长标签和时间读数按内容预留空间，正文始终单行。
+        // 每组共用列宽。长标签和频段读数按内容预留空间，正文始终单行。
         int labelWidth=rows.Any(r=>r.Label.Length>=4) ? 98 : 78;
         int body=105+labelWidth+22;
         int evidenceWidth=rows.Any(r=>r.Evidence.Length>12) ? 165 : 126;

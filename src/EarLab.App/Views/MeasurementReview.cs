@@ -11,7 +11,19 @@ internal static class MeasurementReview
     internal static bool SameSetup(MeasurementResult left, MeasurementResult right) =>
         left.InputDeviceId == right.InputDeviceId && left.OutputDeviceId == right.OutputDeviceId &&
         left.ModeCode == right.ModeCode && left.CaptureSampleRate == right.CaptureSampleRate &&
-        left.OutputSampleRate == right.OutputSampleRate;
+        left.OutputSampleRate == right.OutputSampleRate && left.IsStereoCapture == right.IsStereoCapture &&
+        left.AnalysisMethod == right.AnalysisMethod &&
+        (left.IsStereoCapture || left.CalibrationName == right.CalibrationName &&
+            string.Equals(left.CalibrationSha256,right.CalibrationSha256,StringComparison.OrdinalIgnoreCase));
+
+    internal static double? ShapeDifference(MeasurementResult? left, MeasurementResult? right)
+    {
+        var a = ReportMeasurement.Read(left,ChannelSide.Left,null);
+        var b = ReportMeasurement.Read(right,ChannelSide.Right,null);
+        if (a == null || b == null || !a.Compatible(b) ||
+            Math.Max(a.Low,b.Low) > 100.0001 || Math.Min(a.High,b.High) < 7999.9999) return null;
+        return ReportComparison.Rms(ReportMeasurement.Prepare(a.Points,100,8000),ReportMeasurement.Prepare(b.Points,100,8000));
+    }
 
     internal static string? Check(MeasurementResult? left, MeasurementResult? right)
     {
@@ -22,9 +34,8 @@ internal static class MeasurementReview
         // 提醒只留在测量步骤，不能用单次佩戴把差异直接归因于耳机。
         if (new[] { left!, right! }.Any(m => m.Warnings.Any(w => w.Contains("密封压紧"))))
             return "低频衰减较大，建议检查耳塞密封后复测。";
-        var diff = FrequencyCurve.RmsDifference(FrequencyCurve.NormalizeAt(left!.SmoothCalibrated),
-            FrequencyCurve.NormalizeAt(right!.SmoothCalibrated), 100, 8000);
-        if (!double.IsFinite(diff) || diff > 3.5)
+        // 操作提醒的经验值，和报告共用形状误差算法，不作为产品合格界线。
+        if (ShapeDifference(left,right) is > 3.5)
             return "左右差异较大，建议检查佩戴深度和接线后复测。";
         return null;
     }

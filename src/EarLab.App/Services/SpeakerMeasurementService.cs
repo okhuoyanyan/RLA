@@ -199,7 +199,7 @@ public sealed class SpeakerMeasurementService
         double sigDb = RmsDb(mono, (int)(capFs * 1.45), Math.Clamp(mono.Length - (int)(capFs * 0.3), (int)(capFs * 1.5), mono.Length));
         double peak = 0; foreach (double x in mono) peak = Math.Max(peak, Math.Abs(x));
         double peakDb = 20 * Math.Log10(Math.Max(1e-12, peak));
-        double snr = Math.Clamp(sigDb - noiseDb, 0, 110);
+        double snr = Math.Clamp(10 * Math.Log10(Math.Max(1e-12, Math.Pow(10, (sigDb - noiseDb) / 10) - 1)), 0, 110);
 
         if (peakDb > -2)
             return new RoomLevelCheckResult(false, noiseDb, 0.06, snr, $"输入接近失真（峰值 {peakDb:0.0} dBFS），请降低音量后重试。");
@@ -209,7 +209,7 @@ public sealed class SpeakerMeasurementService
         double boostFactor = Math.Clamp(Math.Pow(10, (-14.0 - peakDb) / 20.0), 0.7, 2.2);
         double suggestedAmp = Math.Clamp(0.14 * boostFactor, 0.07, 0.28);
         return new RoomLevelCheckResult(true, noiseDb, suggestedAmp, snr,
-            $"底噪 {noiseDb:0.0} dBFS · 试探信噪比 {snr:0.0} dB ✓ 已自动锁定安全扫频幅度 {suggestedAmp:0.00}。");
+            $"底噪 {noiseDb:0.0} dBFS · 试探信噪比 {snr:0.0} dB ✓ 建议扫频幅度 {suggestedAmp:0.00}。");
     }
 
     /// <summary>
@@ -240,40 +240,10 @@ public sealed class SpeakerMeasurementService
         if (mono.Length < capFs)
             throw new InvalidOperationException($"{channel.Name} 未采集到有效音频。");
 
-        // 计算时间零点与脉冲响应到达差
-        double acousticDelayMs = 0;
-        double[] playbackForDeconv = sweep;
-        double[] capturedForDeconv = mono;
-
-        if (capFs != fs)
-            playbackForDeconv = ResampleLinear(sweep, fs, capFs);
-
-        if (chirp.Length > 0)
-        {
-            double[] chirpCap = capFs == fs ? chirp : ResampleLinear(chirp, fs, capFs);
-            int chirpIdx = RoomAcoustics.LocateTimingChirpSample(mono, chirpCap);
-            if (chirpIdx >= 0)
-            {
-                int expectedSweepStart = chirpIdx + chirpCap.Length + (int)(capFs * 0.18);
-                int sliceStart = Math.Max(0, expectedSweepStart - (int)(capFs * 0.08));
-                int sliceLen = Math.Min(mono.Length - sliceStart, playbackForDeconv.Length + (int)(capFs * 0.35));
-                if (sliceLen > playbackForDeconv.Length / 2)
-                {
-                    capturedForDeconv = new double[sliceLen];
-                    Array.Copy(mono, sliceStart, capturedForDeconv, 0, sliceLen);
-                }
-            }
-        }
-
-        var irRes = ResponseAnalysis.AnalyzeSweepWithImpulse(capturedForDeconv, playbackForDeconv, capFs, windowMs: 220, irTailMs: 650);
-        var raw = irRes.MagnitudeCurve;
-        // 只保留实际扫频范围，避免把截止频率以上的噪声当作响应。
-        if (isSubRange)
-        {
-            raw = raw.Where(p => p.Frequency <= fEnd).ToList();
-        }
-
-        var tdReport = RoomImpulseAnalysis.Analyze(irRes, channel.Id, isSubRange || lfeSplitFromStereo);
+        var (irRes, delay, peakDb, rmsDb, snr) = SpeakerSweep.AnalyzeCapture(mono, capFs, sweep, chirp, fs);
+        double upperHz = Math.Min(fEnd, capFs * 0.45);
+        var (cal, smoothed) = SpeakerSweep.PrepareResponse(irRes, upperHz, isSubRange, calibration);
+        var tdReport = RoomImpulseAnalysis.Analyze(irRes, channel.Id, isSubRange, upperHz, irRes.ValidTailSamples);
         if (roomContext != null && !isSubRange && !lfeSplitFromStereo && roomContext.SpeakerPositions.TryGetValue(channel.Id, out var spkPos))
         {
             var listener = micPoint == null ? RoomGeometryEngine.GetListenerPosition(roomContext) :
@@ -282,37 +252,21 @@ public sealed class SpeakerMeasurementService
                 r.LikelySource = RoomImpulseAnalysis.GuessLikelyReflector(spkPos, listener, r.PathDiffM, roomContext);
         }
 
-        var cal = calibration != null ? CalibrationCurve.Apply(raw, calibration) : raw;
-        var smoothed = FrequencyCurve.SmoothFractionalOctave(isSubRange ? FrequencyCurve.NormalizeAt(cal, 80) : FrequencyCurve.NormalizeAt(cal), 12);
-
-        double peak = 0, sigSum = 0;
-        int nStart = Math.Clamp((int)(capFs * 0.1), 0, mono.Length);
-        int nEnd = Math.Clamp((int)(capFs * 0.3), nStart, mono.Length);
-        double noiseSum = 0;
-        for (int i = nStart; i < nEnd; i++) noiseSum += mono[i] * mono[i];
-        for (int i = 0; i < mono.Length; i++)
-        {
-            peak = Math.Max(peak, Math.Abs(mono[i]));
-            sigSum += mono[i] * mono[i];
-        }
-        double peakDb = 20 * Math.Log10(Math.Max(1e-12, peak));
-        double rmsDb = 10 * Math.Log10(Math.Max(1e-24, sigSum / Math.Max(1, mono.Length)));
-        double noiseDb = 10 * Math.Log10(Math.Max(1e-24, noiseSum / Math.Max(1, nEnd - nStart)));
-        double snr = Math.Clamp(rmsDb - noiseDb, 0, 120);
-        bool usable = snr >= 15 && peakDb > -52 && peakDb < -0.1 && smoothed.Count >= 20;
-
-        // 计算 200-2000Hz（低音炮用 40-100Hz）相对参考声压
-        double relSpl = smoothed.Where(p => isSubRange ? (p.Frequency >= 40 && p.Frequency <= 100) : (p.Frequency >= 250 && p.Frequency <= 2000))
-                                .Select(p => p.ValueDb).DefaultIfEmpty(0).Average();
+        bool usable = snr >= 15 && rmsDb > -65 && peakDb < -0.1 && smoothed.Count >= 20;
 
         return new SpeakerChannelMeasurement
         {
+            CalibrationNote = calibration == null ? "麦克风频响未校准" : $"麦克风校准 {calibration.RangeLabel}，范围外未补偿",
+            CaptureSetup = $"{inputDeviceId}|{outputDeviceId}|{capFs}|{fs}|{wiring}|{calibration?.Sha256}|{calibration?.Invert}",
             ChannelId = channel.Id,
             ChannelName = channel.Name,
             SnrDb = Math.Round(snr, 1),
             PeakDb = Math.Round(peakDb, 1),
-            RelativeSplDb = Math.Round(relSpl + rmsDb, 1),
-            AcousticDelayMs = Math.Round(acousticDelayMs, 2),
+            // 扫频段扣底噪 RMS（dBFS），未作绝对声压校准。
+            RelativeSplDb = Math.Round(rmsDb, 1),
+            HasTimingReference = delay.HasValue,
+            TimingNote = delay.HasValue ? "相对左前定位音的主峰估计，未校正时钟漂移" : "未启用定位音，无法比较到达差",
+            AcousticDelayMs = Math.Round(delay ?? 0, 2),
             IsUsable = usable,
             Quality = !usable ? "NeedsRetake" : (snr < 25 ? "Usable" : "Good"),
             RawCalibrated = cal,
@@ -345,23 +299,5 @@ public sealed class SpeakerMeasurementService
             results[ch.Id] = m;
         }
         return results;
-    }
-
-    private static double[] ResampleLinear(double[] src, int fromRate, int toRate)
-    {
-        if (fromRate == toRate || src.Length == 0) return src;
-        int outLen = Math.Max(1, (int)Math.Round(src.Length * (toRate / (double)fromRate)));
-        var dst = new double[outLen];
-        double ratio = (double)fromRate / toRate;
-        for (int i = 0; i < outLen; i++)
-        {
-            double pos = i * ratio;
-            int idx = (int)pos;
-            double frac = pos - idx;
-            double a = src[Math.Min(idx, src.Length - 1)];
-            double b = src[Math.Min(idx + 1, src.Length - 1)];
-            dst[i] = a + (b - a) * frac;
-        }
-        return dst;
     }
 }

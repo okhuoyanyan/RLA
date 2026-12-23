@@ -5,14 +5,19 @@ public static class EqOptimizer
 {
     private const int FitPointCount = 220;
 
-    public static EqFitResult Fit(IReadOnlyList<CurvePoint> measured, IReadOnlyList<CurvePoint> target, EqFitOptions? options = null)
+    public static EqFitResult Fit(IReadOnlyList<CurvePoint> measured, IReadOnlyList<CurvePoint> target, EqFitOptions? options = null, double referenceHz = FrequencyCurve.ReferenceFrequency)
     {
         options ??= new EqFitOptions();
         if (options.MaxBands < 1 || options.MaxBands > 20) throw new ArgumentOutOfRangeException(nameof(options.MaxBands), "1–20 段。");
-        var m = FrequencyCurve.NormalizeAt(FrequencyCurve.EnsureSorted(measured));
-        var t = FrequencyCurve.NormalizeAt(FrequencyCurve.EnsureSorted(target));
-        double fmin = Math.Max(20, options.FMin), fmax = Math.Min(18000, options.FMax);
-        if (fmax <= fmin) throw new ArgumentOutOfRangeException(nameof(options.FMin), "拟合频段无效。");
+        var (m, t, fmin, fmax) = CommonBand(measured, target, options.FMin, options.FMax, referenceHz);
+        // 不修改调用者的设置。优化中的滤波器中心也必须处于共同频带。
+        options = new EqFitOptions
+        {
+            FMin = fmin, FMax = fmax, AllowShelves = options.AllowShelves, LockedBands = options.LockedBands,
+            MaxBands = options.MaxBands, SampleRate = options.SampleRate, FillBands = options.FillBands,
+            MaxTotalBoostDb = options.MaxTotalBoostDb, MaxTotalCutDb = options.MaxTotalCutDb,
+            ExtraBandMinImprovementDb = options.ExtraBandMinImprovementDb
+        };
         var grid = FrequencyCurve.CreateLogGrid(FitPointCount, fmin, fmax);
         var M = FrequencyCurve.ResampleLog(m, grid);
         var T = FrequencyCurve.ResampleLog(t, grid);
@@ -109,6 +114,7 @@ public static class EqOptimizer
                 double gain = Math.Clamp(bestErr * 0.5, -Math.Min(1.5, maxSub), Math.Min(1.5, maxAdd));
                 if (Math.Abs(gain) < 0.02) gain = 0.0;
                 var extra = new EqBand { Type = EqBandType.Peak, Frequency = Math.Round(bestF, 2), GainDb = Math.Round(gain, 2), Q = 2.0, Enabled = true };
+                ClampBand(extra, options);
                 bands.Add(extra);
                 AddTo(total, EvaluateBandDb(extra, grid, fs));
                 fallbackIndex++;
@@ -170,11 +176,9 @@ public static class EqOptimizer
     }
 
     /// <summary>与拟合内部同口径的加权残余 RMS（dB，1 kHz 对齐，30–10 kHz；8–10 kHz 权重渐降；12 段/倍频程平滑）。</summary>
-    public static double WeightedRmsDb(IReadOnlyList<CurvePoint> measured, IReadOnlyList<CurvePoint> target, double fMin = 30, double fMax = 10000)
+    public static double WeightedRmsDb(IReadOnlyList<CurvePoint> measured, IReadOnlyList<CurvePoint> target, double fMin = 30, double fMax = 10000, double referenceHz = FrequencyCurve.ReferenceFrequency)
     {
-        var m = FrequencyCurve.NormalizeAt(FrequencyCurve.EnsureSorted(measured));
-        var t = FrequencyCurve.NormalizeAt(FrequencyCurve.EnsureSorted(target));
-        double fmin = Math.Max(20, fMin), fmax = Math.Min(18000, fMax);
+        var (m, t, fmin, fmax) = CommonBand(measured, target, fMin, fMax, referenceHz);
         var grid = FrequencyCurve.CreateLogGrid(FitPointCount, fmin, fmax);
         var M = FrequencyCurve.ResampleLog(m, grid); var T = FrequencyCurve.ResampleLog(t, grid);
         var curveD = new List<CurvePoint>(grid.Length);
@@ -186,13 +190,26 @@ public static class EqOptimizer
         return WeightedRms(D, new double[grid.Length], weights, sumW);
     }
 
+    private static (List<CurvePoint>, List<CurvePoint>, double, double) CommonBand(
+        IReadOnlyList<CurvePoint> measured, IReadOnlyList<CurvePoint> target, double min, double max, double reference)
+    {
+        var m = FrequencyCurve.EnsureSorted(measured);
+        var t = FrequencyCurve.EnsureSorted(target);
+        double lo = Math.Max(m[0].Frequency, t[0].Frequency);
+        double hi = Math.Min(m[^1].Frequency, t[^1].Frequency);
+        double fmin = Math.Max(lo, Math.Max(20, min)), fmax = Math.Min(hi, Math.Min(18000, max));
+        if (!(fmin < fmax) || !double.IsFinite(reference)) throw new ArgumentException("实测和目标缺少共同拟合频段或参考频率无效。");
+        double anchor = Math.Clamp(reference, lo, hi);
+        return (FrequencyCurve.NormalizeAt(m, anchor), FrequencyCurve.NormalizeAt(t, anchor), fmin, fmax);
+    }
+
     private static List<EqBand> BuildCandidates(List<EqBand> existing, double[] residual, double[] grid, double[] weights, EqFitOptions opt)
     {
         var list = new List<EqBand>();
         double fs = opt.SampleRate;
         bool hasLow = existing.Any(b => b.Enabled && b.Type == EqBandType.LowShelf);
         bool hasHigh = existing.Any(b => b.Enabled && b.Type == EqBandType.HighShelf);
-        if (opt.AllowShelves && !hasLow)
+        if (opt.AllowShelves && !hasLow && opt.FMin <= 300)
         {
             double sum = 0, wsum = 0;
             for (int i = 0; i < grid.Length; i++) if (grid[i] <= 280) { sum += residual[i] * weights[i]; wsum += weights[i]; }
@@ -321,13 +338,13 @@ public static class EqOptimizer
         }
         else if (b.Type == EqBandType.LowShelf)
         {
-            b.Frequency = Math.Clamp(b.Frequency, 30, Math.Min(300, fmax));
+            b.Frequency = Math.Clamp(b.Frequency, Math.Max(30, fmin), Math.Min(300, fmax));
             b.Q = Math.Clamp(b.Q, 0.5, 1.2);
             b.GainDb = Math.Clamp(b.GainDb, -10, 10);
         }
         else if (b.Type == EqBandType.HighShelf)
         {
-            b.Frequency = Math.Clamp(b.Frequency, 2000, Math.Min(10000, fmax));
+            b.Frequency = Math.Clamp(b.Frequency, Math.Max(2000, fmin), Math.Min(10000, fmax));
             b.Q = Math.Clamp(b.Q, 0.5, 1.0);
             b.GainDb = Math.Clamp(b.GainDb, -8, 8);
         }

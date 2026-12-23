@@ -8,12 +8,12 @@ namespace EarLab.App.Controls;
 public enum AcousticChartMode
 {
     EtcCurve = 0,     // 0–45 ms 能量时间曲线（叠显改造前后 + 标出反射峰）
-    BandDecayRt60 = 1, // 63–8kHz 混响衰减 T30（标出过吸音红区）
+    BandDecayRt60 = 1, // 63–8kHz 衰减时间（T30 或 T20）
     LowWaterfall = 2  // 35–280Hz 低频驻波拖尾时间 ms（验收低频陷阱）
 }
 
 /// <summary>
-/// 极简直观的时域声学体检图表：支持 ETC 反射脉冲曲线、分段 RT60/T30（带过吸音警告区）、低频驻波拖尾对比。
+/// 极简直观的时域声学体检图表：支持 ETC 反射脉冲曲线、分段 T30/T20、低频驻波拖尾对比。
 /// </summary>
 public sealed class AcousticDecayChart : FrameworkElement
 {
@@ -48,10 +48,13 @@ public sealed class AcousticDecayChart : FrameworkElement
         var bg = new SolidColorBrush(Color.FromRgb(10, 18, 31)); bg.Freeze();
         dc.DrawRoundedRectangle(bg, null, new Rect(0, 0, w, h), 8, 8);
 
-        if (_current == null || (_mode == AcousticChartMode.EtcCurve && _current.EtcEnvelopeDb.Count == 0))
+        if (_current == null || (_mode == AcousticChartMode.EtcCurve && _current.EtcEnvelopeDb.Count == 0)
+            || (_mode == AcousticChartMode.LowWaterfall && _current.LowFreqSlices.Count == 0)
+            || (_mode == AcousticChartMode.BandDecayRt60 && _current.BandDecays.Count == 0))
         {
             var emptyB = new SolidColorBrush(Color.FromRgb(118, 140, 168)); emptyB.Freeze();
-            var t = Txt(_emptyText, 12, emptyB, dpi);
+            var t = Txt(_current == null ? _emptyText : _mode == AcousticChartMode.EtcCurve ?
+                "带宽或尾音不足，无法分辨早期反射" : "尾音、动态范围或衰减拟合不足，请保持安静后复测", 12, emptyB, dpi);
             dc.DrawText(t, new Point((w - t.Width) * 0.5, (h - t.Height) * 0.5));
             return;
         }
@@ -90,7 +93,7 @@ public sealed class AcousticDecayChart : FrameworkElement
             var thrPen = new Pen(new SolidColorBrush(Color.FromArgb(140, green.R, green.G, green.B)), 1.0) { DashStyle = DashStyles.Dash };
             thrPen.Freeze();
             dc.DrawLine(thrPen, new Point(padL, yThr), new Point(padL + pw, yThr));
-            var thrLbl = Txt("理想早期反射线 (-15 dB 以下)", 9.5, new SolidColorBrush(green), dpi);
+            var thrLbl = Txt("反射参考线 (-15 dB 以下)", 9.5, new SolidColorBrush(green), dpi);
             dc.DrawText(thrLbl, new Point(padL + pw - thrLbl.Width - 4, yThr - thrLbl.Height - 2));
 
             void DrawEtc(RoomTimeDomainReport rep, Color col, bool dashed, double thick)
@@ -128,7 +131,7 @@ public sealed class AcousticDecayChart : FrameworkElement
                 dc.DrawEllipse(new SolidColorBrush(rc), new Pen(Brushes.White, 1.0), new Point(x, y), 4, 4);
             }
 
-            var title = Txt(_baseline != null ? "ETC 能量时间曲线（虚线=改造前 · 实线=当前）" : "ETC 能量时间曲线（高亮尖峰 = 早期反射）", 10.5, new SolidColorBrush(cyan), dpi, true);
+            var title = Txt(_baseline != null ? "ETC 能量时间曲线（虚线=改造前 · 实线=当前）" : "ETC 能量时间曲线（高亮尖峰为疑似反射）", 10.5, new SolidColorBrush(cyan), dpi, true);
             dc.DrawText(title, new Point(padL, 7));
             return;
         }
@@ -140,7 +143,7 @@ public sealed class AcousticDecayChart : FrameworkElement
             double maxSec = 1.0;
             foreach (var b in bands) maxSec = Math.Max(maxSec, b.Rt60BestSec);
             if (_baseline != null) foreach (var b in _baseline.BandDecays) maxSec = Math.Max(maxSec, b.Rt60BestSec);
-            maxSec = Math.Min(1.6, Math.Max(0.65, maxSec * 1.18));
+            maxSec = maxSec * 1.18;
 
             foreach (double s in new[] { 0.0, 0.2, 0.4, 0.6, 0.8, 1.0 })
             {
@@ -150,13 +153,6 @@ public sealed class AcousticDecayChart : FrameworkElement
                 var lt = Txt($"{s:0.0}s", 9.5, muteB, dpi);
                 dc.DrawText(lt, new Point(padL - lt.Width - 6, y - lt.Height * 0.5));
             }
-            // Over-damping danger band (<0.18s)
-            double yOd = padT + (maxSec - 0.18) / maxSec * ph;
-            dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(32, red.R, red.G, red.B)), null,
-                new Rect(padL + pw * 0.45, yOd, pw * 0.55, padT + ph - yOd));
-            var odT = Txt("过吸音警戒区 (<0.18s 发闷)", 9, new SolidColorBrush(red), dpi);
-            dc.DrawText(odT, new Point(padL + pw - odT.Width - 4, Math.Min(padT + ph - 14, yOd + 2)));
-
             double slotW = pw / bands.Count;
             for (int i = 0; i < bands.Count; i++)
             {
@@ -164,27 +160,26 @@ public sealed class AcousticDecayChart : FrameworkElement
                 double cx = padL + (i + 0.5) * slotW;
                 double barW = Math.Min(28, slotW * 0.34);
 
-                if (_baseline != null && i < _baseline.BandDecays.Count)
+                if (_baseline?.BandDecays.FirstOrDefault(x => x.CenterHz == b.CenterHz && x.Reliable) is { } prior)
                 {
-                    double bs = Math.Clamp(_baseline.BandDecays[i].Rt60BestSec, 0, maxSec);
+                    double bs = Math.Clamp(prior.Rt60BestSec, 0, maxSec);
                     double bh = bs / maxSec * ph;
                     dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(145, gold.R, gold.G, gold.B)), null,
                         new Rect(cx - barW - 2, padT + ph - bh, barW, bh), 2, 2);
                 }
-                double cs = Math.Clamp(b.Rt60BestSec, 0, maxSec);
+                double cs = b.Reliable ? Math.Clamp(b.Rt60BestSec, 0, maxSec) : 0;
                 double ch = cs / maxSec * ph;
-                bool danger = b.CenterHz >= 1000 && b.Rt60BestSec > 0 && b.Rt60BestSec < 0.18;
-                Color bc = danger ? red : (b.CenterHz <= 150 && b.Rt60BestSec > 0.48) ? gold : cyan;
+                Color bc = cyan;
                 double xLeft = _baseline != null ? cx + 2 : cx - barW * 0.5;
                 dc.DrawRoundedRectangle(new SolidColorBrush(bc), null, new Rect(xLeft, padT + ph - ch, barW, ch), 2, 2);
 
                 string hzLbl = b.CenterHz >= 1000 ? $"{b.CenterHz / 1000:0}k" : $"{b.CenterHz:0}";
                 var ft = Txt(hzLbl, 9.5, muteB, dpi);
                 dc.DrawText(ft, new Point(cx - ft.Width * 0.5, padT + ph + 6));
-                var vt = Txt($"{b.Rt60BestSec:0.00}", 8.5, Brushes.White, dpi);
+                var vt = Txt(b.Reliable ? $"{b.Rt60BestSec:0.00}" : "—", 8.5, Brushes.White, dpi);
                 dc.DrawText(vt, new Point(xLeft + barW * 0.5 - vt.Width * 0.5, Math.Max(padT + 2, padT + ph - ch - 13)));
             }
-            var t2 = Txt(_baseline != null ? "分频混响 RT60 / T30（金=改造前 · 青=当前）" : "分频混响 RT60 / T30（理想客厅 0.25–0.45 s）", 10.5, new SolidColorBrush(cyan), dpi, true);
+            var t2 = Txt(_baseline != null ? "分频衰减估计 T30 或 T20（金=基准 · 青=当前）" : "分频衰减估计 T30 或 T20（— 表示无可靠拟合）", 10.5, new SolidColorBrush(cyan), dpi, true);
             dc.DrawText(t2, new Point(padL, 7));
             return;
         }
@@ -196,7 +191,7 @@ public sealed class AcousticDecayChart : FrameworkElement
             double maxMs = Math.Max(450, slices.Max(s => s.DecayMs) * 1.15);
             if (_baseline != null && _baseline.LowFreqSlices.Count > 0)
                 maxMs = Math.Max(maxMs, _baseline.LowFreqSlices.Max(s => s.DecayMs) * 1.15);
-            maxMs = Math.Min(1500, maxMs);
+
 
             foreach (double m in new[] { 0, 200, 400, 600, 800, 1000 })
             {
@@ -219,9 +214,9 @@ public sealed class AcousticDecayChart : FrameworkElement
                 var s = slices[i];
                 double cx = padL + (i + 0.5) * slotW;
                 double bw = Math.Min(24, slotW * 0.34);
-                if (_baseline != null && i < _baseline.LowFreqSlices.Count)
+                if (_baseline?.LowFreqSlices.FirstOrDefault(x => x.FreqHz == s.FreqHz) is { } prior)
                 {
-                    double bh = Math.Clamp(_baseline.LowFreqSlices[i].DecayMs, 0, maxMs) / maxMs * ph;
+                    double bh = Math.Clamp(prior.DecayMs, 0, maxMs) / maxMs * ph;
                     dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(140, gold.R, gold.G, gold.B)), null,
                         new Rect(cx - bw - 1.5, padT + ph - bh, bw, bh), 2, 2);
                 }
@@ -232,7 +227,7 @@ public sealed class AcousticDecayChart : FrameworkElement
                 var ft = Txt($"{s.FreqHz:0}", 9, muteB, dpi);
                 dc.DrawText(ft, new Point(cx - ft.Width * 0.5, padT + ph + 6));
             }
-            var t3 = Txt(_baseline != null ? "低频驻波拖尾时间（金=改造前 · 彩=当前，越短越干净）" : "低频驻波拖尾时间 (35–280 Hz · 检验低频陷阱效果)", 10.5, new SolidColorBrush(cyan), dpi, true);
+            var t3 = Txt(_baseline != null ? "低频衰减 30 dB 估计（金=基准 · 彩=当前）" : "低频衰减 30 dB 估计（仅显示通过拟合检查的频带）", 10.5, new SolidColorBrush(cyan), dpi, true);
             dc.DrawText(t3, new Point(padL, 7));
         }
     }

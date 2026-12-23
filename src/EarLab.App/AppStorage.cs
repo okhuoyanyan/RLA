@@ -6,11 +6,11 @@ namespace EarLab.App;
 internal static class AppStorage
 {
 #if RLA_PREVIEW
-    private const string FolderName = "RLA-Preview-109";
-    public const string VersionLabel = "RLA 1.0.9 预览版";
+    private const string FolderName = "RLA-Preview-110";
+    public const string VersionLabel = "RLA 1.1.0 测量预览版 6";
 #else
     private const string FolderName = "RLA";
-    public const string VersionLabel = "RLA 1.0.9";
+    public const string VersionLabel = "RLA 1.1.0";
 #endif
     public static string Root => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FolderName);

@@ -194,7 +194,7 @@ public partial class SpeakerView : UserControl
     private void UpdateHeaderPills()
     {
         LayoutPillText.Text = $"{Layout.Id} · {S.Room.DescribeToeIn()}";
-        SchroederPillText.Text = $"Schroeder ~{RoomAcoustics.EstimateSchroederHz(S.Room):0} Hz";
+        SchroederPillText.Text = $"估算 Schroeder ~{RoomAcoustics.EstimateSchroederHz(S.Room):0} Hz";
 
         foreach (var kv in _shapeButtons)
         {
@@ -617,7 +617,7 @@ public partial class SpeakerView : UserControl
             Placement3D.UpdateModel(Layout, S.Room);
 
         var sim = RoomGeometryEngine.SimulatePlacement(S.Room, Layout);
-        ScoreBadgeText.Text = $"评分 {sim.OverallScore} / 100";
+        ScoreBadgeText.Text = $"模拟评分 {sim.OverallScore} / 100";
         Color sc = sim.OverallScore >= 82 ? Color.FromRgb(111, 227, 161) : sim.OverallScore >= 62 ? Color.FromRgb(244, 199, 89) : Color.FromRgb(255, 123, 134);
         ScoreBadgeText.Foreground = new SolidColorBrush(sc);
         ScoreBadgeBorder.BorderBrush = new SolidColorBrush(sc);
@@ -1016,6 +1016,7 @@ public partial class SpeakerView : UserControl
         RefreshReadingPicker(showFr);
         bool subRetest = XRayBassRadio.IsChecked == true && activeCh == _subCheck?.ChannelId;
         if (subRetest) curM = _subCheck;
+        if (baseM?.CaptureSetup != curM?.CaptureSetup) baseM = null;
         XRayRoomDiagram.Visibility = showMap ? Visibility.Visible : Visibility.Collapsed;
         SpeakerChart.Visibility = showFr ? Visibility.Visible : Visibility.Collapsed;
         bool guide = XRayGuideRadio.IsChecked == true;
@@ -1061,13 +1062,32 @@ public partial class SpeakerView : UserControl
 
         TimeDomainHeadlineText.Text = curM?.TimeDomain != null
             ? $"[{curM.ChannelId}] {curM.TimeDomain.SummaryVerdict}"
-            : "尚未扫描：完成一次扫频即可解锁 ETC 早期反射雷达、低频拖尾与过吸音检测。";
+            : "扫频后可查看主听位早期反射、衰减与清晰度估计。";
         if (MultiResult)
             TimeDomainHeadlineText.Text = showFr
                 ? $"{ReadingCombo.SelectedItem} · {(baseM == null ? "" : "虚线为主听位基准，")}回声及混响仅分析主听位。"
                 : (subRetest ? "本次主听位低音复测 · " : "主听位 · ") + TimeDomainHeadlineText.Text;
-        TimeDomainHeadlineText.Foreground = curM?.TimeDomain?.IsOverDamped == true
-            ? (Brush)FindResource("RedBrush") : (Brush)FindResource("TextSecondary");
+        // 只在同一组、同一点且双方均有参考时才显示相对差。低音炮主峰受分频器影响，不能解释为距离。
+        if (curM != null)
+        {
+            if (string.IsNullOrEmpty(curM.CaptureSetup))
+                TimeDomainHeadlineText.Text = "旧版结果（未核验尾音与噪声），建议重新测量。";
+            else if (curM.ChannelId == "LFE" && S.Room.WiringMode is SpeakerWiringMode.StereoDacPhysical21 or SpeakerWiringMode.VirtualNoCenterNoSub)
+                TimeDomainHeadlineText.Text = "左右合成低频 · " + TimeDomainHeadlineText.Text;
+            var timing = curM.HasTimingReference && S.Measurements.TryGetValue("FL", out var left) && left.HasTimingReference &&
+                curM.PointCaptureId != Guid.Empty && curM.PointCaptureId == left.PointCaptureId && !subRetest
+                ? $"主听位相对 FL 主峰约 {curM.AcousticDelayMs - left.AcousticDelayMs:+0.0;-0.0;0.0} ms（未校正时钟漂移，含分频影响）"
+                : "没有同组左前定位参考，无法比较到达差";
+            var bands = curM.TimeDomain?.BandDecays.Select(b =>
+                $"{b.CenterHz:0} Hz · EDT {Seconds(b.EdtSec)} · T20 {Seconds(b.T20Sec)} · T30 {Seconds(b.T30Sec)} · {b.Note}");
+            static string Seconds(double sec) => sec > 0 ? $"{sec:0.000}s" : "—";
+            var detail = TimeDomainHeadlineText.Text + "\n" + timing + "\n" + curM.CalibrationNote +
+                "\n时域以主峰为零点。低频反映测点的局部衰减。缺项表示信噪比、尾长或拟合不足。" +
+                "\n" + string.Join("\n", bands ?? []);
+            TimeDomainHeadlineText.ToolTip = DecayChart.ToolTip = detail;
+        }
+        else TimeDomainHeadlineText.ToolTip = DecayChart.ToolTip = null;
+        TimeDomainHeadlineText.Foreground = (Brush)FindResource("TextSecondary");
 
         ReflectionsListPanel.Children.Clear();
         if (allRefs.Count == 0)
@@ -1089,7 +1109,7 @@ public partial class SpeakerView : UserControl
                     {
                         Children =
                         {
-                            new TextBlock { Text = $"{r.ChannelId} · +{r.TimeMs:0.0} ms · 声程差 {r.PathDiffM:0.00} m · {r.LevelDb:0.0} dB", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(col) },
+                            new TextBlock { Text = $"{r.ChannelId} · +{r.TimeMs:0.0} ms · 估计声程差 {r.PathDiffM:0.00} m · {r.LevelDb:0.0} dB", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(col) },
                             new TextBlock { Text = $"疑似反射位置：{r.LikelySource}", FontSize = 10.5, Foreground = (Brush)FindResource("TextSecondary") }
                         }
                     }
@@ -1304,12 +1324,12 @@ public partial class SpeakerView : UserControl
 
     private void RenderDailyDelta(DailyRoomDeltaReport delta)
     {
-        DailyDeltaHeadlineText.Text = delta.Headline;
+        DailyDeltaHeadlineText.Text = delta.Headline + (delta.NeedsRefresh && MultiResult ? "请全组复测后再调音。" : "");
         DailyDeltaHeadlineText.Foreground = delta.NeedsRefresh ? (Brush)FindResource("GoldBrush") : (Brush)FindResource("GreenBrush");
         DailyDeltaCausesPanel.Children.Clear();
         foreach (var c in delta.PossibleCauses)
             DailyDeltaCausesPanel.Children.Add(new TextBlock { Text = "• " + c, FontSize = 11, Foreground = (Brush)FindResource("TextSecondary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
-        ApplyDailyTrimBtn.Visibility = delta.NeedsRefresh ? Visibility.Visible : Visibility.Collapsed;
+        ApplyDailyTrimBtn.Visibility = delta.NeedsRefresh && !MultiResult ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyDailyTrim_Click(object sender, RoutedEventArgs e)
@@ -1429,7 +1449,7 @@ public partial class SpeakerView : UserControl
         var roEqs = S.ChannelEqs.ToDictionary(k => k.Key, k => (IReadOnlyList<EqBand>)k.Value, StringComparer.OrdinalIgnoreCase);
         roEqs["FL"] = fl; roEqs["FR"] = fr;
         File.WriteAllText(dlg.FileName, MultiChannelApoExporter.BuildConfig(S.Room, Layout, roEqs, delays, S.ProjectName), new UTF8Encoding(true));
-        SpeakerStatusText.Text = "已导出 APO：" + Path.GetFileName(dlg.FileName);
+        SpeakerStatusText.Text = "已导出 APO（含几何估算延时）：" + Path.GetFileName(dlg.FileName);
         SpeakerStatusText.Foreground = (Brush)FindResource("GreenBrush");
     }
 
@@ -1437,9 +1457,10 @@ public partial class SpeakerView : UserControl
     {
         var delays = RoomAcoustics.ComputeDelays(Layout, S.Room);
         var sb = new StringBuilder();
-        sb.AppendLine($"布局：{Layout.Label} · 朝向：{S.Room.DescribeToeIn()} · Schroeder ~{RoomAcoustics.EstimateSchroederHz(S.Room):0} Hz\n");
+        sb.AppendLine("按摆位或默认距离、声速 343 m/s 估算。未计入设备与分频器延迟。");
+        sb.AppendLine($"布局：{Layout.Label} · 朝向：{S.Room.DescribeToeIn()} · 估算 Schroeder ~{RoomAcoustics.EstimateSchroederHz(S.Room):0} Hz\n");
         foreach (var d in delays)
             sb.AppendLine($"• {d.ChannelId} ({d.Name})：距离 {d.DistanceM:0.00} m → 延时 {d.DelayMs:0.00} ms");
-        RlaDialog.ShowInfo(Window.GetWindow(this), "功放延时速查表", sb.ToString());
+        RlaDialog.ShowInfo(Window.GetWindow(this), "功放几何延时估计", sb.ToString());
     }
 }

@@ -94,9 +94,15 @@ public sealed record SweepImpulseResult(
     double[] ImpulseResponse,
     int SampleRate,
     int PeakIndex,
-    double WindowMs);
+    double WindowMs)
+{
+    /// <summary>从原采集缓冲区起点到反卷积主峰的样点数，不等于声传播时间。</summary>
+    public int CapturePeakIndex { get; init; } = -1;
+    /// <summary>由完整激励支持的尾部样点，含主峰，不含 FFT 补零。旧数据未知。</summary>
+    public int ValidTailSamples { get; init; } = -1;
+}
 
-public static class ResponseAnalysis
+public static partial class ResponseAnalysis
 {
     /// <summary>Magnitude response in dB re 1 kHz from a log sweep capture and the known played sweep.</summary>
     public static List<CurvePoint> AnalyzeSweep(double[] captured, double[] sweep, int sampleRate, double windowMs = 120) =>
@@ -105,7 +111,8 @@ public static class ResponseAnalysis
     /// <summary>Full regularized sweep deconvolution returning both magnitude spectrum and aligned time-domain impulse response h[t].</summary>
     public static SweepImpulseResult AnalyzeSweepWithImpulse(double[] captured, double[] sweep, int sampleRate, double windowMs = 120, double irTailMs = 550)
     {
-        if (captured.Length < 1024 || sweep.Length < 1024) throw new ArgumentException("采集或扫频信号过短。");
+        ValidateSweep(captured, sweep, sampleRate, windowMs);
+        if (!double.IsFinite(irTailMs) || irTailMs <= 0) throw new ArgumentOutOfRangeException(nameof(irTailMs));
         int nfft = SweepSignal.NextPowerOfTwo(captured.Length + sweep.Length);
         double mean = captured.Average();
         var y = new Complex[nfft];
@@ -131,6 +138,7 @@ public static class ResponseAnalysis
             else if (f < 25) mask = 0.5 - 0.5 * Math.Cos(Math.PI * (f - 12) / 13.0);
             if (f > highFadeStart) { double t = Math.Clamp((f - highFadeStart) / (highCut - highFadeStart), 0, 1); mask *= 0.5 + 0.5 * Math.Cos(Math.PI * t); }
             h[i] = cross[i] / (Sq(x[i]) + reg) * mask;
+            x[i] = Sq(x[i]) / (Sq(x[i]) + reg) * mask;
         }
         Fourier.Inverse(cross, FourierOptions.Matlab);
         Fourier.Inverse(h, FourierOptions.Matlab);
@@ -140,7 +148,7 @@ public static class ResponseAnalysis
             double m = Sq(cross[i]);
             if (m > corrMag) { corrMag = m; corrPeak = i; }
         }
-        int winLen = Math.Clamp((int)(sampleRate * windowMs / 1000.0), 1024, Math.Min(16384, nfft / 4));
+        int winLen = Math.Clamp((int)(sampleRate * windowMs / 1000.0), 1024, Math.Max(1024, nfft / 4));
         int searchRadius = Math.Min(nfft / 3, winLen + (int)(sampleRate * 0.012));
         int peak = corrPeak; double peakMag = -1;
         for (int off = -searchRadius; off <= searchRadius; off++)
@@ -151,7 +159,7 @@ public static class ResponseAnalysis
         }
         // Extract real aligned impulse response [peak - 5ms .. peak + irTailMs]
         int irPre = Math.Clamp((int)(sampleRate * 0.005), 32, nfft / 16);
-        int irPost = Math.Clamp((int)(sampleRate * irTailMs / 1000.0), 4096, nfft / 2);
+        int irPost = Math.Clamp((int)(sampleRate * irTailMs / 1000.0), 1, nfft / 2);
         var ir = new double[irPre + irPost];
         for (int i = 0; i < ir.Length; i++)
         {
@@ -159,88 +167,161 @@ public static class ResponseAnalysis
             ir[i] = h[src].Real;
         }
 
-        int pre = winLen / 4;
-        var seg = new Complex[nfft];
-        for (int i = 0; i < winLen; i++)
+        int supported = Math.Clamp(captured.Length - sweep.Length - peak + 1, 0, irPost);
+        var mag = peakMag > 1e-24 && supported > 0 ? GatedMagnitude(h, peak, winLen, sampleRate, x) : new();
+        return new SweepImpulseResult(mag, ir, sampleRate, irPre, winLen * 1000.0 / sampleRate)
         {
-            int src = (peak - pre + i + nfft) % nfft;
-            double w = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * i / (winLen - 1));
-            seg[i] = h[src] * w;
-        }
-        Fourier.Forward(seg, FourierOptions.Matlab);
-        int half = nfft / 2;
-        var grid = FrequencyCurve.CreateLogGrid();
-        var mags = new double[half];
-        for (int k = 0; k < half; k++) mags[k] = seg[k].Magnitude;
-        var result = new List<CurvePoint>(grid.Length);
-        for (int i = 0; i < grid.Length; i++)
-        {
-            double f = grid[i];
-            double bin = f * nfft / sampleRate;
-            if (bin >= half - 1) bin = half - 1.0001;
-            int b = (int)Math.Floor(bin);
-            double frac = bin - b;
-            double mag = b < 0 ? mags[0] : mags[b] * (1 - frac) + mags[b + 1] * frac;
-            result.Add(new CurvePoint(f, 20.0 * Math.Log10(Math.Max(1e-12, mag))));
-        }
-        return new SweepImpulseResult(FrequencyCurve.NormalizeAt(result), ir, sampleRate, irPre, windowMs);
+            CapturePeakIndex = supported > 0 && peakMag > 1e-24 ? peak : -1,
+            ValidTailSamples = peakMag > 1e-24 ? supported : 0
+        };
     }
 
     /// <summary>Magnitude response in dB re 1 kHz from a cross-clock capture of known pink noise.</summary>
     public static List<CurvePoint> AnalyzeWelchNoise(double[] captured, int captureRate, double[] knownNoise, int noiseRate)
     {
-        if (captured.Length < 2048 || knownNoise.Length < 2048) throw new ArgumentException("采集或噪声信号过短。");
-        int ySeg = Math.Min(32768, SweepSignal.NextPowerOfTwo(Math.Max(2048, captured.Length / 4)));
-        int xSeg = Math.Min(32768, SweepSignal.NextPowerOfTwo(Math.Max(2048, knownNoise.Length / 4)));
-        var py = WelchPsd(captured, captureRate, ySeg);
-        var px = WelchPsd(knownNoise, noiseRate, xSeg);
-        double fxRes = (double)noiseRate / xSeg;
-        var estimate = new List<(double F, double Mag)>();
-        for (int k = 1; k < py.Length - 1; k++)
+        if (captured is not { Length: >= 2048 } || knownNoise is not { Length: >= 2048 }) throw new ArgumentException("采集或噪声信号过短。");
+        if (Math.Min(captureRate, noiseRate) < 8000 || Math.Max(captureRate, noiseRate) > 384000 ||
+            captured.Any(x => !double.IsFinite(x)) || knownNoise.Any(x => !double.IsFinite(x)))
+            throw new ArgumentException("粉红噪声采集包含无效样点或采样率。");
+        if (!knownNoise.Any(x => Math.Abs(x) > 1e-12)) throw new ArgumentException("粉红噪声参考没有有效能量。");
+        var x = noiseRate == captureRate ? knownNoise : ResampleReference(knownNoise, noiseRate, captureRate);
+        if (x.Length < captureRate / 2 || captured.Length < .99 * x.Length) return new();
+
+        // 设备启动时间不确定。用已知序列相关寻址，不按固定静音时长裁剪。
+        // 先在约 6 kHz 的块平均差分上找候选，减轻直流和低频环境声的影响，
+        // 再在原始采样率附近精找。相关仅验证时段，不用于推断相位或声压。
+        int block = Math.Max(1, captureRate / 6000);
+        double[] Coarse(double[] samples)
         {
-            double f = k * (double)captureRate / ySeg;
-            if (f < 10 || f > Math.Min(21000, captureRate * 0.49)) continue;
-            double pxn = LogLogInterpolate(px, fxRes, f);
-            if (!(pxn > 0) || !(py[k] > 0)) continue;
-            estimate.Add((f, Math.Sqrt(py[k] / pxn)));
-        }
-        var grid = FrequencyCurve.CreateLogGrid();
-        var result = new List<CurvePoint>(grid.Length);
-        int idx = 0;
-        for (int i = 0; i < grid.Length; i++)
-        {
-            double f = grid[i];
-            while (idx + 1 < estimate.Count && estimate[idx + 1].F < f) idx++;
-            double mag;
-            if (f <= estimate[0].F) mag = estimate[0].Mag;
-            else if (f >= estimate[^1].F) mag = estimate[^1].Mag;
-            else
+            var diff = new double[samples.Length / block - 1];
+            double previous = 0;
+            for (int i = 0; i <= diff.Length; i++)
             {
-                var a = estimate[idx]; var b = estimate[idx + 1];
-                double t = Math.Log(f / a.F) / Math.Log(b.F / a.F);
-                mag = a.Mag + (b.Mag - a.Mag) * t;
+                double sum = 0;
+                for (int j = 0; j < block; j++) sum += samples[i*block+j];
+                if (i > 0) diff[i-1] = sum - previous;
+                previous = sum;
             }
-            result.Add(new CurvePoint(f, 20.0 * Math.Log10(Math.Max(1e-12, mag))));
+            return diff;
         }
+        static (int Offset, double Score) Match(double[] a, double[] b, int start, int length, int low, int high)
+        {
+            double mean = 0, energy = 0;
+            for (int i = start; i < start+length; i++) mean += a[i] / length;
+            for (int i = start; i < start+length; i++) energy += (a[i]-mean)*(a[i]-mean);
+            if (energy < 1e-20) return default;
+            int best = 0;
+            double score = 0;
+            int first = Math.Max(0, start + low), last = Math.Min(b.Length-length, start + high);
+            for (int j = first; j <= last; j++)
+            {
+                double cross = 0, sum = 0, power = 0;
+                for (int i = 0; i < length; i++)
+                {
+                    double v = b[j+i];
+                    cross += v * (a[start+i]-mean);
+                    sum += v;
+                    power += v*v;
+                }
+                double variance = power - sum*sum/length;
+                if (variance <= 1e-16) continue;
+                double correlation = Math.Abs(cross) / Math.Sqrt(energy*variance);
+                if (correlation > score) { score = correlation; best = j-start; }
+            }
+            return (best, score);
+        }
+
+        int guard = Math.Min(captureRate * 15 / 100, x.Length / 10);
+        int usable = x.Length - 2 * guard;
+        var cx = Coarse(x);
+        var cy = Coarse(captured);
+        int probe = Math.Min(captureRate / 5, usable / 4) / block;
+        int initial = guard / block;
+        int stride = (usable / block - probe) / 4;
+        int tolerance = (int)Math.Ceiling(.002 * x.Length / block) + 2;
+        int[] offsets = new int[5];
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            int start = initial + i*stride;
+            int center = offsets[0] / block;
+            int high = i == 0 ? cy.Length - cx.Length + tolerance : center + tolerance;
+            var coarse = Match(cx, cy, start, probe, center-tolerance, high);
+            if (coarse.Score < .15) return new();
+            int lag = coarse.Offset * block;
+            var fine = Match(x, captured, start * block, probe * block, lag - 2*block, lag + 2*block);
+            if (fine.Score < .15) return new();
+            offsets[i] = fine.Offset;
+        }
+        // 等距五点拟合线性时钟误差。偏移突变可能来自丢帧，不能用补零伪造测量。
+        double slope = (2d*(offsets[4]-offsets[0]) + offsets[3]-offsets[1]) / 10;
+        double middle = offsets.Average();
+        double drift = slope / (stride * block);
+        if (Math.Abs(drift) > .002 || offsets.Where((v,i) => Math.Abs(v-middle-(i-2)*slope) > .001*captureRate).Any())
+            return new();
+        double offset = middle - drift * ((initial + 2*stride + probe*.5)*block - guard);
+        if (guard + offset < 0 || guard + usable + offset + usable*drift > captured.Length) return new();
+
+        // 锚点之间也可能有丢包静音或突发大声。已知粉噪近似平稳，以 40 ms
+        // 去直流能量相对中位数 ±20 dB 作为失效保护，不能把缺段计作滤波。
+        int chunk = captureRate / 25;
+        int begin = (int)Math.Ceiling(guard + offset);
+        int end = (int)Math.Floor(guard + usable + offset + usable*drift);
+        var powers = new List<double>();
+        for (int i = begin; i + chunk <= end; i += chunk/2)
+        {
+            double sum = 0, total = 0;
+            for (int j = i; j < i + chunk; j++)
+            {
+                sum += captured[j];
+                total += captured[j]*captured[j];
+            }
+            powers.Add(total - sum*sum/chunk);
+        }
+        powers.Sort();
+        double typical = powers[powers.Count/2];
+        if (!(typical > 0) || powers[0] < typical*.01 || powers[^1] > typical*100) return new();
+
+        // Welch (1967), DOI 10.1109/TAU.1967.1161901。功率谱比仅在输入已知、附加噪声
+        // 可忽略时估计 |H|²，不提供相位。参考和录音在相同物理频带内积分后才取比。
+        int length = Math.Min(32768, SweepSignal.NextPowerOfTwo(Math.Min(captureRate/3, usable/4)));
+        var py = WelchPsd(captured, captureRate, length, guard, usable, offset, drift);
+        var px = WelchPsd(x, captureRate, length, guard, usable, 0, 0);
+        if (px.Max() <= 1e-24) throw new ArgumentException("粉红噪声参考没有有效能量。");
+        if (py.Max() <= 1e-24 || !double.IsFinite(px.Max()) || !double.IsFinite(py.Max())) return new();
+        double dy = (double)captureRate / length, dx = dy / (1 + drift);
+        double commonMax = Math.Min(20000, .46 * Math.Min(noiseRate, captureRate));
+        var grid = FrequencyCurve.CreateLogGrid(fMin: Math.Max(20, 1.5 * Math.Max(dx, dy)), fMax: commonMax);
+        var result = new List<CurvePoint>(grid.Length);
+        const double denominator = 48; // 1/48 倍频程，带宽至少覆盖两个较粗的 FFT 频格。
+        double factor = Math.Pow(2, .5 / denominator);
+        foreach (var f in grid)
+        {
+            double minHalfWidth = Math.Max(dx, dy);
+            double lo = Math.Max(0, Math.Min(f / factor, f - minHalfWidth));
+            double hi = Math.Max(f * factor, f + minHalfWidth);
+            double reference = BandPower(px, dx, lo, hi);
+            if (!(reference > 1e-24)) continue;
+            double power = BandPower(py, dy, lo, hi);
+            result.Add(new CurvePoint(f, 10 * Math.Log10(Math.Max(1e-24, power / reference))));
+        }
+        if (result.Count < 2 || result[0].Frequency > 1000 || result[^1].Frequency < 1000) return new();
         return FrequencyCurve.NormalizeAt(result);
     }
 
-    private static double LogLogInterpolate(double[] psd, double df, double frequency)
+    private static double BandPower(double[] density, double step, double lo, double hi)
     {
-        int max = psd.Length - 1;
-        double bin = frequency / df;
-        if (bin < 1) bin = 1;
-        if (bin >= max) bin = max - 0.001;
-        int k = (int)Math.Floor(bin);
-        double a = Math.Max(psd[k], 1e-300), b = Math.Max(psd[k + 1], 1e-300);
-        double t = bin - k;
-        return Math.Exp(Math.Log(a) * (1 - t) + Math.Log(b) * t);
+        double total = 0;
+        for (int k = Math.Max(1, (int)Math.Floor(lo / step + .5)); k < density.Length - 1 && (k - .5) * step < hi; k++)
+        {
+            double hz = Math.Max(0, Math.Min(hi, (k + .5) * step) - Math.Max(lo, (k - .5) * step));
+            total += density[k] * hz;
+        }
+        return total;
     }
 
-    private static double[] WelchPsd(double[] data, int sampleRate, int segLen)
+    private static double[] WelchPsd(double[] data, int sampleRate, int segLen,
+        int guard, int usable, double offset, double drift)
     {
-        if (segLen > data.Length) segLen = SweepSignal.NextPowerOfTwo(data.Length);
-        segLen = Math.Max(256, segLen);
         int half = segLen / 2 + 1;
         var win = new double[segLen];
         double winPower = 0;
@@ -252,10 +333,14 @@ public static class ResponseAnalysis
         var psd = new double[half];
         int step = Math.Max(1, segLen / 2);
         int count = 0;
-        double mean = data.Length > 0 ? data.Average() : 0;
-        for (int start = 0; start + segLen <= data.Length; start += step)
+        var buf = new Complex[segLen];
+        for (int i0 = 0; i0 + segLen <= usable; i0 += step)
         {
-            var buf = new Complex[segLen];
+            // 按每一帧的中心对齐，保留原始录音样点，不使用线性插值改变高频能量。
+            int start = guard + i0 + (int)Math.Round(offset + drift * (i0 + .5*segLen));
+            if (start < 0 || start > data.Length-segLen) return new double[half];
+            double mean = 0;
+            for (int i = 0; i < segLen; i++) mean += data[start+i] / segLen;
             for (int i = 0; i < segLen; i++) buf[i] = new Complex((data[start + i] - mean) * win[i], 0);
             Fourier.Forward(buf, FourierOptions.Matlab);
             for (int k = 0; k < half; k++)
@@ -265,14 +350,7 @@ public static class ResponseAnalysis
             }
             count++;
         }
-        if (count == 0)
-        {
-            var buf = new Complex[segLen];
-            for (int i = 0; i < Math.Min(segLen, data.Length); i++) buf[i] = new Complex((data[i] - mean) * win[i], 0);
-            Fourier.Forward(buf, FourierOptions.Matlab);
-            for (int k = 0; k < half; k++) psd[k] = ((k == 0 || k == segLen / 2) ? 1.0 : 2.0) * Sq(buf[k]) / (sampleRate * winPower);
-            return psd;
-        }
+        if (count == 0) return psd;
         for (int k = 0; k < half; k++) psd[k] /= count;
         return psd;
     }
@@ -300,6 +378,8 @@ public sealed class DecayGrid
 /// <summary>M1 复传递/时域分析结果。</summary>
 public sealed class SweepTimeAnalysis
 {
+    public bool ExtendedBassWindow { get; set; }
+    public int ValidTailSamples { get; set; }
     public List<CurvePoint> MagnitudeDb { get; set; } = new();
     public List<CurvePoint> PhaseDegrees { get; set; } = new();
     public List<CurvePoint> GroupDelayMs { get; set; } = new();
@@ -321,6 +401,58 @@ public sealed class AveragedTimeAnalysis
 
 public static class ResponseTimeAnalysis
 {
+    private static (List<CurvePoint> Phase, List<CurvePoint> Delay) RelativePhaseAndDelay(
+        IReadOnlyList<double> impulse, int origin, int sampleRate)
+    {
+        // 主峰为时间零点。仅在 FFT 副本中将峰前样点移到末尾（负时间），
+        // 避免把截窗预留时间当作被测设备的延迟。短窗补零，给低频差分留足频格。
+        int length = Math.Max(impulse.Count, sampleRate / 12);
+        var spectrum = new Complex[length];
+        for (int i = 0; i < impulse.Count; i++)
+            spectrum[(i - origin + length) % length] = impulse[i];
+        Fourier.Forward(spectrum, FourierOptions.Matlab);
+
+        double binHz = (double)sampleRate / length;
+        double upperHz = Math.Min(10000, .42 * sampleRate);
+        int first = (int)Math.Ceiling(40 / binHz);
+        int last = (int)Math.Ceiling(upperHz / binHz) + 3;
+        var phase = new double[last + 1];
+        phase[first] = spectrum[first].Phase;
+        for (int k = first + 1; k <= last; k++)
+        {
+            double step = spectrum[k].Phase - spectrum[k - 1].Phase;
+            phase[k] = phase[k - 1] + Math.IEEERemainder(step, 2 * Math.PI);
+        }
+
+        // 群延迟为相位对角频率的负导数，沿用五点平均，单位毫秒。
+        var delay = new double[last + 1];
+        for (int k = first + 3; k <= last - 3; k++)
+        {
+            double sum = 0;
+            for (int j = k - 2; j <= k + 2; j++)
+                sum += phase[j - 1] - phase[j + 1];
+            delay[k] = 1000 * sum / (5 * 4 * Math.PI * binHz);
+        }
+
+        double At(double[] values, double frequency)
+        {
+            double bin = frequency / binHz;
+            int lo = (int)Math.Floor(bin);
+            return values[lo] + (bin - lo) * (values[lo + 1] - values[lo]);
+        }
+
+        double phase1k = At(phase, 1000), delay1k = At(delay, 1000);
+        var phases = new List<CurvePoint>();
+        var delays = new List<CurvePoint>();
+        foreach (double f in FrequencyCurve.CreateLogGrid())
+        {
+            if (f < 100 || f > upperHz) continue;
+            phases.Add(new CurvePoint(f, Math.Clamp((At(phase, f) - phase1k) * 180 / Math.PI, -3600, 3600)));
+            delays.Add(new CurvePoint(f, Math.Clamp(At(delay, f) - delay1k, -50, 50)));
+        }
+        return (phases, delays);
+    }
+
     /// <summary>
     /// 将多次同位 M1 脉冲响应对齐主峰并做相干平均（N 次可降低不相关底噪约 10·log10(N) dB），
     /// 同时重算相位、群延迟与基础 CSD 网格。
@@ -398,47 +530,7 @@ public static class ResponseTimeAnalysis
         for (int i = 0; i < len; i++) normIr.Add(acc[i] / maxAbs);
 
         // 基于相干平均后的脉冲响应重算相位、群延迟与默认 STFT 网格
-        var spec = new Complex[len];
-        for (int i = 0; i < len; i++) spec[i] = new Complex(normIr[i], 0);
-        Fourier.Forward(spec, FourierOptions.Matlab);
-        int specHalf = len / 2;
-        double binHz = (double)sampleRate / len;
-        var grid = FrequencyCurve.CreateLogGrid();
-        int kLo = Math.Max(1, (int)Math.Ceiling(40 / binHz));
-        int kHi = Math.Min(specHalf - 2, (int)Math.Floor(Math.Min(16000, sampleRate * 0.42) / binHz));
-        var phPts = new List<CurvePoint>();
-        var gdPts = new List<CurvePoint>();
-        if (kHi > kLo + 8)
-        {
-            var phi = new double[kHi + 1];
-            double prev = 0;
-            for (int k = kLo; k <= kHi; k++)
-            {
-                double p = Math.Atan2(spec[k].Imaginary, spec[k].Real);
-                if (k > kLo) { while (p - prev > Math.PI) p -= 2 * Math.PI; while (p - prev < -Math.PI) p += 2 * Math.PI; }
-                else { prev = p; }
-                phi[k] = p; prev = p;
-            }
-            int oneK = Math.Clamp((int)Math.Round(1000 / binHz), kLo + 2, kHi - 2);
-            double phi1k = phi[oneK];
-            double dw = 2 * Math.PI * binHz;
-            var gd = new double[kHi + 1];
-            int gLo = kLo + 3, gHi = kHi - 3;
-            for (int k = gLo; k <= gHi; k++)
-            {
-                double sum = 0;
-                for (int j = -2; j <= 2; j++) sum += -(phi[k + j + 1] - phi[k + j - 1]) / (2 * dw);
-                gd[k] = sum / 5 * 1000;
-            }
-            double gd1k = gd[oneK];
-            foreach (double f in grid)
-            {
-                if (f < 100 || f > 10000) continue;
-                int k = Math.Clamp((int)Math.Round(f / binHz), gLo, gHi);
-                gdPts.Add(new CurvePoint(f, Math.Clamp(gd[k] - gd1k, -50, 50)));
-                phPts.Add(new CurvePoint(f, Math.Clamp((phi[k] - phi1k) * 180 / Math.PI, -3600, 3600)));
-            }
-        }
+        var (phPts, gdPts) = RelativePhaseAndDelay(normIr, peakIdx, sampleRate);
 
         int frameLen = Math.Min(1024, len);
         int hop = Math.Max(256, frameLen / 2);
@@ -496,7 +588,7 @@ public static class ResponseTimeAnalysis
     /// <summary>基于已反卷积的 gated IR 计算相位、群延迟、CSD 热图。仅对同设备 M1/同步扫频有相位意义。</summary>
     public static SweepTimeAnalysis AnalyzeFromCapturedSweep(double[] captured, double[] sweep, int sampleRate, double windowMs = 120)
     {
-        if (captured.Length < 1024 || sweep.Length < 1024) throw new ArgumentException("采集或扫频信号过短。");
+        ResponseAnalysis.ValidateSweep(captured, sweep, sampleRate, windowMs);
         int nfft = SweepSignal.NextPowerOfTwo(captured.Length + sweep.Length);
         double mean = captured.Average();
         var y = new Complex[nfft]; var x = new Complex[nfft];
@@ -515,38 +607,28 @@ public static class ResponseTimeAnalysis
             if (f > highFadeStart) { double t = Math.Clamp((f - highFadeStart) / (highCut - highFadeStart), 0, 1); mask *= 0.5 + 0.5 * Math.Cos(Math.PI * t); }
             double mag2 = x[i].Real * x[i].Real + x[i].Imaginary * x[i].Imaginary;
             h[i] = cross[i] / (mag2 + reg) * mask;
+            x[i] = mag2 / (mag2 + reg) * mask;
         }
         Fourier.Inverse(cross, FourierOptions.Matlab); Fourier.Inverse(h, FourierOptions.Matlab);
         int corrPeak = 0; double corrMag = -1;
         for (int i = 0; i < nfft; i++) { double m = cross[i].Real * cross[i].Real + cross[i].Imaginary * cross[i].Imaginary; if (m > corrMag) { corrMag = m; corrPeak = i; } }
-        int winLen = Math.Clamp((int)(sampleRate * windowMs / 1000.0), 1024, Math.Min(16384, nfft / 4));
+        int winLen = Math.Clamp((int)(sampleRate * windowMs / 1000.0), 1024, Math.Max(1024, nfft / 4));
         int searchRadius = Math.Min(nfft / 3, winLen + (int)(sampleRate * 0.012));
         int peak = corrPeak; double peakMag = -1;
         for (int off = -searchRadius; off <= searchRadius; off++)
         { int idx = (corrPeak + off + nfft) % nfft; double m = h[idx].Real * h[idx].Real + h[idx].Imaginary * h[idx].Imaginary; if (m > peakMag) { peakMag = m; peak = idx; } }
         int pre = winLen / 4;
+        int supported = Math.Clamp(captured.Length - sweep.Length - peak + 1, 0, winLen - pre);
+        if (peakMag <= 1e-24 || supported == 0) return new SweepTimeAnalysis();
         var seg = new Complex[winLen];
         for (int i = 0; i < winLen; i++) { int src = (peak - pre + i + nfft) % nfft; double w = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * i / (winLen - 1)); seg[i] = h[src] * w; }
-        var spectrum = (Complex[])seg.Clone(); Fourier.Forward(spectrum, FourierOptions.Matlab);
-        int specHalf = winLen / 2; double binHz = (double)sampleRate / winLen;
-        var grid = FrequencyCurve.CreateLogGrid();
-        // magnitude dB re 1k (normalized)
-        var mags = new List<CurvePoint>(grid.Length);
-        for (int i = 0; i < grid.Length; i++) { double f = grid[i]; int k = (int)Math.Round(f / binHz); k = Math.Clamp(k, 1, specHalf - 2); double m = Complex.Abs(spectrum[k]); mags.Add(new CurvePoint(f, 20 * Math.Log10(Math.Max(1e-12, m)))); }
-        var magNorm = FrequencyCurve.NormalizeAt(mags);
-        // unwrap phase from bin 1 upward; sample 40..16k
-        int kLo = Math.Max(1, (int)Math.Ceiling(40 / binHz)), kHi = Math.Min(specHalf - 2, (int)Math.Floor(Math.Min(16000, sampleRate * 0.42) / binHz));
-        var phi = new double[kHi + 1]; phi[0] = 0; double prev = 0;
-        for (int k = kLo; k <= kHi; k++) { double p = Math.Atan2(spectrum[k].Imaginary, spectrum[k].Real); if (k > kLo) { while (p - prev > Math.PI) p -= 2 * Math.PI; while (p - prev < -Math.PI) p += 2 * Math.PI; } else { prev = p; } phi[k] = p; prev = p; }
-        int oneK = Math.Clamp((int)Math.Round(1000 / binHz), kLo + 2, kHi - 2);
-        double phi1k = phi[oneK]; double dw = 2 * Math.PI * binHz;
-        // group delay with 5-bin smoothing, relative to 1 kHz
-        var gd = new double[kHi + 1];
-        int gLo = kLo + 3, gHi = kHi - 3;
-        for (int k = gLo; k <= gHi; k++) { double sum = 0; for (int j = -2; j <= 2; j++) sum += -(phi[k + j + 1] - phi[k + j - 1]) / (2 * dw); gd[k] = sum / 5 * 1000; }
-        double gd1k = gd[oneK]; var gdPts = new List<CurvePoint>();
-        foreach (double f in grid) { if (f < 100 || f > 10000) continue; int k = Math.Clamp((int)Math.Round(f / binHz), gLo, gHi); gdPts.Add(new CurvePoint(f, Math.Clamp(gd[k] - gd1k, -50, 50))); }
-        var phPts = new List<CurvePoint>(); foreach (double f in grid) { if (f < 100 || f > 10000) continue; int k = Math.Clamp((int)Math.Round(f / binHz), gLo, gHi); phPts.Add(new CurvePoint(f, Math.Clamp((phi[k] - phi1k) * 180 / Math.PI, -3600, 3600))); }
+        // 仅默认 M1 幅频可加用 300 ms 对称窗，峰前和扫频结束后均须实录至少 150 ms。
+        int half = (int)Math.Ceiling(sampleRate * 150 / 1000.0);
+        bool canExtend = windowMs == 120 && nfft >= 2 * half && peak >= half
+            && captured.Length - sweep.Length - peak >= half;
+        var magNorm = ResponseAnalysis.GatedMagnitude(h, peak, winLen, sampleRate, x,
+            canExtend ? half : 0, out bool extendedBassWindow);
+        var (phPts, gdPts) = RelativePhaseAndDelay(seg.Select(c => c.Real).ToArray(), pre, sampleRate);
         // CSD: short-time FFT of gated IR, log frequencies 50..16k
         int frameLen = Math.Min(1024, winLen); int hop = Math.Max(256, frameLen / 2);
         int frames = Math.Max(1, Math.Min(32, (winLen - frameLen) / hop + 1));
@@ -573,7 +655,7 @@ public static class ResponseTimeAnalysis
         double irPeak = seg.Max(c => Math.Abs(c.Real)); if (irPeak < 1e-15) irPeak = 1;
         var ir = seg.Select(c => c.Real / irPeak).ToList();
         int irPeakIndex = 0; double irPeakVal = 0; for (int i = 0; i < ir.Count; i++) if (Math.Abs(ir[i]) > irPeakVal) { irPeakVal = Math.Abs(ir[i]); irPeakIndex = i; }
-        return new SweepTimeAnalysis { MagnitudeDb = magNorm, PhaseDegrees = phPts, GroupDelayMs = gdPts, Decay = decay, ImpulseResponse = ir, ImpulsePeakIndex = irPeakIndex };
+        return new SweepTimeAnalysis { ExtendedBassWindow = extendedBassWindow, ValidTailSamples = supported, MagnitudeDb = magNorm, PhaseDegrees = phPts, GroupDelayMs = gdPts, Decay = decay, ImpulseResponse = ir, ImpulsePeakIndex = irPeakIndex };
     }
 
     /// <summary>

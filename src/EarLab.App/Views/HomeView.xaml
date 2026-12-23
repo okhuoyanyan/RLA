@@ -135,7 +135,7 @@
                     <Button x:Name="SealCheckButton" Style="{StaticResource PanelGhostButton}" Content="气密性预检" Height="30" FontSize="12" Padding="9,3" Click="SealCheckButton_Click" ToolTip="播放 1 秒 60Hz+1kHz 测试音，检查耳塞是否佩戴密封"/>
                     <Button x:Name="ManualMeasureButton" Style="{StaticResource PanelGhostButton}" Content="手动测量" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="ManualMeasureButton_Click" ToolTip="打开专家抽屉：设备、手动测量与校准"/>
                     <Button x:Name="ExpertEqButton" Style="{StaticResource PanelGhostButton}" Content="专业 PEQ" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="ExpertEqButton_Click" ToolTip="打开专家抽屉：20 段 PEQ 与图上拖动"/>
-                    <Button x:Name="TimeAnalysisButton" Style="{StaticResource PanelGhostButton}" Content="时域 / CSD" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="TimeAnalysisButton_Click" ToolTip="查看 M1 群延迟、CSD 热图和原始 WAV"/>
+                    <Button x:Name="TimeAnalysisButton" Style="{StaticResource PanelGhostButton}" Content="时域 / CSD" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="TimeAnalysisButton_Click" ToolTip="逐耳检查 M1 脉冲、最小相位、过剩相位和过剩群延迟，查看瀑布图及原始录音"/>
                     <Button x:Name="ReportButton" Style="{StaticResource PanelGhostButton}" Content="检测报告" Height="30" FontSize="12" Padding="9,3" Margin="5,0,0,0" Click="ReportButton_Click" ToolTip="打开基于原机实测曲线的客观耳机检测测评报告（非调音后曲线）"/>
                 </StackPanel>
                 </Viewbox>

@@ -194,6 +194,7 @@ public partial class SpeakerView
         double amplitude = fixedGain ?? (_points.Count > 1 ? Math.Min(0.09,level.SuggestedAmplitude) : level.SuggestedAmplitude);
         if (amplitude > level.SuggestedAmplitude)
             throw new InvalidOperationException("本点音量过高，无法保持整组相同增益。请降低音箱音量后从主听位重新开始。");
+        Guid captureId = Guid.NewGuid();
         var fresh = new Dictionary<string,SpeakerChannelMeasurement>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < channels.Count; i++)
         {
@@ -208,6 +209,7 @@ public partial class SpeakerView
                 throw new InvalidOperationException(ch.Name + "录音失真，请调低音量后重新开始。");
             if (!m.IsUsable)
                 throw new PointRetryException($"{ch.Name}信号不足（信噪比 {m.SnrDb:0} dB）。请核对接线、麦克风位置并保持安静后重测。");
+            m.PointCaptureId = captureId;
             fresh.Add(ch.Id,m);
         }
         return (new MicReading(point,fresh),level with { SuggestedAmplitude = amplitude });

@@ -5,35 +5,49 @@ namespace EarLab.App.Services;
 /// <summary>在相对参考的频响上寻找有带宽的起伏，再匹配调音台。阈值仅供筛选听感提示。</summary>
 internal static class TonalHighlights
 {
-    private readonly record struct Sample(double Hz, double Db, double Bias, double L, double R);
-    private sealed record Cue(double Score, double Lo, double Hi, int Sign, bool Local, string Heading, ListeningInsight Value);
+    private readonly record struct Sample(double Hz, double Bias, double L, double R, double Worst);
+    private sealed record Cue(double Score, double Lo, double Hi, int Sign, double Strength, bool Local, string Heading, ListeningInsight Value);
+
+    internal sealed record BandResult(string Title,IReadOnlyList<ListeningInsight> Items,int Directional,bool Near,bool Valid=true);
 
     public static (string Title, IReadOnlyList<ListeningInsight> Items) Analyze(
         IReadOnlyList<CurvePoint> avg, IReadOnlyList<CurvePoint> target,
         IReadOnlyList<CurvePoint>? left, IReadOnlyList<CurvePoint>? right)
     {
-        if (!Usable(avg) || !Usable(target) || left != null && !Usable(left) || right != null && !Usable(right))
-            return ("频响信息不足", [new("频响","缺少可比较的频响数据","30 Hz–8 kHz")]);
+        var result=AnalyzeBands(avg,[target],left,right);
+        return (result.Title,result.Items);
+    }
+
+    internal static BandResult AnalyzeBands(
+        IReadOnlyList<CurvePoint> avg, IReadOnlyList<IReadOnlyList<CurvePoint>> targets,
+        IReadOnlyList<CurvePoint>? left, IReadOnlyList<CurvePoint>? right)
+    {
+        if (!Usable(avg) || targets.Count==0 || targets.Any(t=>!Usable(t)) || left != null && !Usable(left) || right != null && !Usable(right))
+            return new("频响信息不足", [new("频响","缺少可比较的频响数据","100 Hz–8 kHz")],0,false,false);
 
         bool pair = left != null && right != null;
         string prefix = !pair && left != null ? "左耳 · " : !pair && right != null ? "右耳 · " : "";
         // 每倍频程约 48 点。宽度和均值不受原始测点疏密影响。
-        var raw = FrequencyCurve.CreateLogGrid(389,30,8000).Select(f =>
+        var raw = FrequencyCurve.CreateLogGrid(305,100,8000).Select(f =>
         {
             double db = FrequencyCurve.InterpolateLog(avg,f);
-            double reference = FrequencyCurve.InterpolateLog(target,f);
-            return new Sample(f,db,db-reference,
-                pair ? FrequencyCurve.InterpolateLog(left!,f)-reference : db-reference,
-                pair ? FrequencyCurve.InterpolateLog(right!,f)-reference : db-reference);
+            // 落在参考之间时没有共同方向。落在外面时只保留每条参考都支持的幅度。
+            var values = targets.Select(t=>FrequencyCurve.InterpolateLog(t,f)).ToArray();
+            double low=values.Min(), high=values.Max(), reference=Math.Clamp(db,low,high);
+            double l=pair ? FrequencyCurve.InterpolateLog(left!,f) : db;
+            double r=pair ? FrequencyCurve.InterpolateLog(right!,f) : db;
+            // 判断“接近”时恰好相反，最远的参考和偏差较大的耳朵也必须接近。
+            double worst=Math.Max(Math.Max(l,r)-low,high-Math.Min(l,r));
+            return new Sample(f,db-reference,l-reference,r-reference,worst);
         }).ToArray();
         var data = raw.Select((p,i) =>
         {
             var neighbours = raw.Skip(Math.Clamp(i-3,0,raw.Length-7)).Take(7).ToArray();
             double Median(Func<Sample,double> get) => neighbours.Select(get).Order().ElementAt(3);
-            return new Sample(p.Hz,Median(s=>s.Db),Median(s=>s.Bias),Median(s=>s.L),Median(s=>s.R));
+            return new Sample(p.Hz,Median(s=>s.Bias),Median(s=>s.L),Median(s=>s.R),Median(s=>s.Worst));
         }).ToArray();
         // 阈值和排序使用平滑后的轮廓，证据则回到原曲线，在显示的边界间等对数间隔取均值。
-        double BandMean(double a,double b) =>
+        double BandMean(double a,double b,IReadOnlyList<CurvePoint> target) =>
             FrequencyCurve.CreateLogGrid(80, Rounded(a), Rounded(b))
                 .Average(f=>FrequencyCurve.InterpolateLog(avg,f)-FrequencyCurve.InterpolateLog(target,f));
         var cues = new List<Cue>();
@@ -81,16 +95,28 @@ internal static class TonalHighlights
             double mismatch = band.Average(p=>Math.Abs(p.L-p.R));
             double score = (.55*height+.45*Math.Abs(mean))*Math.Min(1,Math.Sqrt((hi-lo)/16.0))/(1+.08*mismatch);
             if (local) score += 1.5;
-            string text = sign>0 ? match.Up : match.Down;
-            if (match.Slider.Id=="pipe_organ_sub" && sign<0 && band.Average(p=>p.Db)>=3)
-                text = "管风琴低音仍有分量，深沉感稍收";
-            double actual = BandMean(start,stop);
-            if (sign*actual<=0 || Math.Abs(actual-mean)>1) continue;
+            string text = (sign>0 ? "高于参考" : "低于参考") + " · " + TonalSlider.Describe(match.Slider.Id,sign>0).Text;
+            var means = targets.Select(t=>BandMean(start,stop,t)).ToArray();
+            if (means.Any(d=>sign*d<(height<2 ? 1.2 : 1.5)) || targets.Count==1 && Math.Abs(means[0]-mean)>1) continue;
+            // 标记落在证据区间内的实测点，排除平滑掩盖的反向毛刺。
+            var support=raw[Math.Max(0,marker-3)..Math.Min(raw.Length,marker+4)];
+            double? point = height<2.35 ? null : avg
+                .Where(p=>p.Frequency>=Math.Max(start,Rounded(start)) && p.Frequency<=Math.Min(stop,Rounded(stop)) &&
+                    Math.Abs(Math.Log2(p.Frequency/data[marker].Hz))<=.07 &&
+                    targets.All(t=>
+                    {
+                        double d=sign*(p.ValueDb-FrequencyCurve.InterpolateLog(t,p.Frequency));
+                        if (d<.65*height) return false;
+                        // 各参考幅度可不同，标记附近各自都要有持续支持。
+                        return support.Count(s=>
+                            sign*(FrequencyCurve.InterpolateLog(avg,s.Hz)-FrequencyCurve.InterpolateLog(t,s.Hz))>=.55*d)>=4;
+                    }))
+                .MinBy(p=>Math.Abs(Math.Log2(p.Frequency/data[marker].Hz)))?.Frequency;
             var insight = new ListeningInsight(match.Label,text,Range(start,stop),match.Icon)
             {
-                DeltaDb=actual, MarkerHz=height>=2.35 ? data[marker].Hz : null, SliderId=match.Slider.Id
+                DeltaDb=means[0], MarkerHz=point, SliderId=match.Slider.Id, LowHz=Rounded(start), HighHz=Rounded(stop)
             };
-            cues.Add(new(score,data[lo].Hz,data[hi].Hz,sign,local,Heading(data[marker].Hz,sign),insight));
+            cues.Add(new(score,data[lo].Hz,data[hi].Hz,sign,Math.Abs(mean),local,Heading(data[marker].Hz,sign),insight));
         }
 
         var ordered = cues.OrderByDescending(c=>c.Score).ToList();
@@ -99,9 +125,8 @@ internal static class TonalHighlights
         {
             if (next == null || selected.Count>=4) return;
             // 多段同向的轻微偏差只展示最有依据的一段。
-            if (Math.Abs(next.Value.DeltaDb!.Value)<1.5 && selected.Any(c=>c.Sign==next.Sign &&
-                Math.Abs(c.Value.DeltaDb!.Value)<1.5)) return;
-            if (selected.Any(c=>c.Value.SliderId==next.Value.SliderId || c.Value.Label==next.Value.Label ||
+            if (next.Strength<1.5 && selected.Any(c=>c.Sign==next.Sign && c.Strength<1.5)) return;
+            if (selected.Any(c=>c.Value.SliderId==next.Value.SliderId || c.Value.Label==next.Value.Label || c.Value.Text==next.Value.Text ||
                 ToneSliderLibrary.Find(c.Value.SliderId!)?.Instrument==ToneSliderLibrary.Find(next.Value.SliderId!)?.Instrument &&
                     c.Sign==next.Sign ||
                 c.Sign==next.Sign && (Math.Max(c.Lo,next.Lo)<=Math.Min(c.Hi,next.Hi)*1.08 ||
@@ -115,37 +140,8 @@ internal static class TonalHighlights
         foreach (var cue in ordered) Add(cue);
 
         var items = selected.Select(c=>c.Value).ToList();
-        // 相同峰谷只占一行。第二件乐器必须和主推子在本段同时有足够覆盖。
         var used = items.Select(item=>ToneSliderLibrary.Find(item.SliderId!)!.Instrument).ToHashSet();
-        for (int i=0; i<selected.Count; i++)
-        {
-            var cue=selected[i];
-            var source=TonalSlider.Library.First(s=>s.Slider.Id==cue.Value.SliderId);
-            double a=Math.Max(source.Lo,cue.Lo), b=Math.Min(source.Hi,cue.Hi);
-            bool Shared(string id)
-            {
-                var other=TonalSlider.Library.FirstOrDefault(s=>s.Slider.Id==id);
-                if (other==null || used.Contains(other.Slider.Instrument) ||
-                    Math.Log2(Math.Min(b,other.Hi)/Math.Max(a,other.Lo))<.6*Math.Log2(b/a)) return false;
-                used.Add(other.Slider.Instrument);
-                return true;
-            }
-            bool up=cue.Sign>0;
-            string text=source.Slider.Id switch
-            {
-                "vocal_sibilance" when Shared("brass_rasp") => up ? "「丝、嘶」声和铜管泛音更突出" : "「丝、嘶」声和铜管泛音较柔和",
-                "male_tenor" when Shared("brass_warmth") => up ? "男高音与圆号的底色更厚" : "男高音与圆号的底色偏薄",
-                "male_tenor" when Shared("viola_fundamental") => up ? "嗓音稍厚，中提琴也更饱满" : "嗓音稍薄，中提琴也偏轻",
-                "brass_warmth" when Shared("male_tenor") => up ? "圆号与男高音的底色更厚" : "圆号与男高音的底色偏薄",
-                "male_bass" when Shared("cello_fundamental") => up ? "男低音和大提琴更厚实" : "男低音和大提琴的厚度偏轻",
-                "female_air" when Shared("piano_presence") => up ? "女声泛音和钢琴触键更鲜明" : "女声泛音和钢琴触键偏柔",
-                "kick_thump" when Shared("bass_bottom") => up ? "底鼓和贝斯的低音更重" : "底鼓和贝斯的低音较轻",
-                "bass_bottom" when Shared("kick_thump") => up ? "贝斯和底鼓的低音更重" : "贝斯和底鼓的低音较轻",
-                _ => cue.Value.Text
-            };
-            items[i]=cue.Value with { Text=text };
-        }
-        var gaps = new[] { (30,120),(120,500),(500,2000),(2000,5000),(5000,8000) }
+        var gaps = new[] { (100,200),(200,500),(500,2000),(2000,5000),(5000,8000) }
             .Select(b=>(b.Item1,b.Item2,Points:data.Where(p=>p.Hz>=b.Item1 && p.Hz<=b.Item2).ToArray()))
             .Select(b=>(b.Item1,b.Item2,b.Points,Gap:b.Points.Average(p=>p.L-p.R)))
             .Where(b=>Math.Abs(b.Gap)>=(b.Item1>=5000 ? 3 : 2) &&
@@ -155,7 +151,7 @@ internal static class TonalHighlights
         {
             var b = gaps[0];
             string side = b.Gap>0 ? "左" : "右";
-            items.Add(new("左右差异",$"{side}耳在这一段更突出",Range(b.Item1,b.Item2),"balance")
+            items.Add(new("左右差异",$"{side}侧该频段均值更高",Range(b.Item1,b.Item2),"balance")
                 { Reading=$"{side}高{Math.Abs(b.Gap):0.0} dB" });
         }
         // 只有少量明显起伏时，补充最稳定的另一段。绝对偏差和两耳各自的
@@ -169,24 +165,26 @@ internal static class TonalHighlights
                     && !items.Any(item=>item.Label==m.Label)
                     && !occupied.Any(r=>r.Lo<m.Hi*1.15 && r.Hi>m.Lo/1.15))
                 .Select(m=>(Tone:m, Band:data.Where(p=>p.Hz>=m.Lo && p.Hz<=m.Hi).ToArray()))
-                .Where(m=>m.Band.Length>=12 && m.Band.All(p=>Math.Max(Math.Abs(p.L),Math.Abs(p.R))<=1.5))
-                .Select(m=>(m.Tone, Mean:BandMean(m.Tone.Lo,m.Tone.Hi),
-                    Error:Math.Sqrt(m.Band.Average(p=>(p.L*p.L+p.R*p.R)*.5))))
-                .Where(m=>m.Error<=.85 && Math.Abs(m.Mean)<=.85)
+                .Where(m=>m.Band.Length>=12 && m.Band.All(p=>p.Worst<=1.5))
+                .Select(m=>(m.Tone, Error:Math.Sqrt(m.Band.Average(p=>p.Worst*p.Worst))))
+                .Where(m=>m.Error<=.85)
+                .Select(m=>(m.Tone,m.Error,Means:targets.Select(t=>BandMean(m.Tone.Lo,m.Tone.Hi,t)).ToArray()))
+                .Where(m=>m.Means.All(d=>Math.Abs(d)<=.85))
                 .OrderBy(m=>m.Error-.18*Math.Log2(m.Tone.Hi/m.Tone.Lo)).FirstOrDefault();
             var tone=candidate.Tone;
             if (tone==null) break;
             items.Add(new(tone.Label, $"{tone.Label}所在频段接近参考",Range(tone.Lo,tone.Hi),tone.Icon)
-                { SliderId=tone.Slider.Id, DeltaDb=candidate.Mean });
+                { SliderId=tone.Slider.Id, DeltaDb=candidate.Means[0], LowHz=Rounded(tone.Lo), HighHz=Rounded(tone.Hi) });
             used.Add(tone.Slider.Instrument);
             occupied.Add((tone.Lo,tone.Hi));
         }
-        double rms = Math.Sqrt(data.Average(p=>p.Bias*p.Bias));
+        double rms = Math.Sqrt(data.Average(p=>p.Worst*p.Worst));
+        bool near=rms<1.5 && data.All(p=>p.Worst<2);
         string title = selected.Count>0 ? string.Join(" · ",selected.Select(c=>c.Heading).Distinct().Take(2))
-            : gaps.Count>0 ? "左右音色有差别" : rms<1.5 ? "整体接近参考" : "频响有局部起伏";
+            : gaps.Count>0 ? "左右频响有差别" : near ? "整体接近参考" : "频响有局部起伏";
         if (items.Count==0)
-            items.Add(new("整体","起伏不够一致，难判断整体倾向","30 Hz–8 kHz") { Reading=$"均方根差 {rms:0.0} dB" });
-        return (prefix+title,items);
+            items.Add(new("整体","未筛出一致的频段偏差","100 Hz–8 kHz"));
+        return new(prefix+title,items,selected.Count,near);
     }
 
     private static TonalSlider? Match(double hz,double lo,double hi)
@@ -201,20 +199,16 @@ internal static class TonalHighlights
             });
     }
 
-    private static string Heading(double hz,int sign) => (hz,sign>0) switch
+    private static string Heading(double hz,int sign)
     {
-        (<60,true)=>"深低音突出", (<60,false)=>"深低音稍收",
-        (<200,true)=>"低频饱满", (<200,false)=>"低频偏轻",
-        (<500,true)=>"中低频偏厚", (<500,false)=>"中低频偏薄",
-        (<2000,true)=>"中频突出", (<2000,false)=>"中频稍退",
-        (<5000,true)=>"中高频鲜明", (<5000,false)=>"中高频柔和",
-        (_,true)=>"高频明亮", _=>"高频柔和"
-    };
+        string band = hz switch { <200=>"低频", <500=>"中低频", <2000=>"中频", <5000=>"中高频", _=>"高频" };
+        return band+(sign>0 ? "高于参考" : "低于参考");
+    }
 
     private static bool Usable(IReadOnlyList<CurvePoint>? curve) =>
-        curve is { Count: >= 2 } && curve.All(p=>p!=null && double.IsFinite(p.Frequency) && p.Frequency>0 &&
+        ReportMeasurement.Continuous(curve) && curve is { Count: >= 2 } && curve.All(p=>p!=null && double.IsFinite(p.Frequency) && p.Frequency>0 &&
             double.IsFinite(p.ValueDb) && Math.Abs(p.ValueDb)<200) &&
-        curve[0].Frequency <= 30.001 && curve[^1].Frequency >= 7999.99 &&
+        curve[0].Frequency <= 100.001 && curve[^1].Frequency >= 7999.99 &&
         !curve.Skip(1).Where((p,i)=>p.Frequency <= curve[i].Frequency).Any();
 
     private static double Rounded(double f) => f<1000 ? Math.Round(f) : 10*Math.Round(f/10);

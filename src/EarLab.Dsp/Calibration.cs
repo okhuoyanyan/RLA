@@ -119,7 +119,10 @@ public static class CalibrationCurve
         double sign = profile.Invert ? -1.0 : 1.0;
         foreach (var p in measured)
         {
-            double correction = FrequencyCurve.InterpolateLog(profile.Points, p.Frequency) * sign;
+            // 不把文件端点的校准值外推至未校准区域。容许对数采样生成的浮点误差。
+            double correction = p.Frequency < profile.Points[0].Frequency * (1 - 1e-12) ||
+                                p.Frequency > profile.Points[^1].Frequency * (1 + 1e-12)
+                ? 0 : FrequencyCurve.InterpolateLog(profile.Points, p.Frequency) * sign;
             result.Add(new CurvePoint(p.Frequency, p.ValueDb + correction));
         }
         return result;
@@ -128,7 +131,8 @@ public static class CalibrationCurve
     public static List<CurvePoint> CorrectionCurve(CalibrationProfile profile, int count = FrequencyCurve.DefaultGridCount)
     {
         double sign = profile.Invert ? -1.0 : 1.0;
-        var grid = FrequencyCurve.CreateLogGrid(count);
+        if (profile.Points.Count < 2) return new();
+        var grid = FrequencyCurve.CreateLogGrid(count, profile.Points[0].Frequency, profile.Points[^1].Frequency);
         return grid.Select(f => new CurvePoint(f, FrequencyCurve.InterpolateLog(profile.Points, f) * sign)).ToList();
     }
 }

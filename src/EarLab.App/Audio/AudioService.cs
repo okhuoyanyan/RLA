@@ -43,6 +43,10 @@ public sealed class MeasurementResult
     public int CaptureSampleRate { get; set; }
     public int OutputSampleRate { get; set; }
     public double PeakDb { get; set; }
+    /// <summary>仅当预留静音中识别出孤立首样点时记录其原始电平（dBFS）；PeakDb 仍包含其余所有点。</summary>
+    public double? ExcludedFirstSampleDb { get; set; }
+    /// <summary>450 ms 前导静音的 220–420 ms 去直流、20 Hz–20 kHz RMS（dBFS），仅作诊断。</summary>
+    public double? NoiseRms20HzTo20KHzDb { get; set; }
     public double SignalRmsDb { get; set; }
     public double NoiseFloorDb { get; set; }
     public double SnrDb { get; set; }
@@ -63,6 +67,12 @@ public sealed class MeasurementResult
         set => _isStereoCapture = value;
     }
     public string CalibrationSha256 { get; set; } = "";
+    // 保留采集或显式重新校准时的有效范围。旧档的 0 表示未知，不能套用新设备的范围。
+    public double CalibrationMinHz { get; set; }
+    public double CalibrationMaxHz { get; set; }
+    public double? RepeatPhaseSpreadP95Deg { get; set; }
+    public string? AnalysisMethod { get; set; }
+    public List<string> RepeatWavPaths { get; set; } = new();
     public string? WavPath { get; set; }
     /// <summary>M1 扫频得到的复频响相位（相对 1 kHz，单位度；M2 为空）。</summary>
     public List<CurvePoint> PhaseDegrees { get; set; } = new();
@@ -163,10 +173,10 @@ public sealed class AudioService
     {
         bool same = IsSameHardware(outputId, inputId);
         if (modeOverride == "sweep")
-            return new MeasurementModeInfo("M1", "M1 同设备扫频", same ? "同一硬件时钟域；扫频反卷积基线" : "不同硬件；强制扫频可能受独立时钟影响", !same);
+            return new MeasurementModeInfo("M1", "M1 扫频", same ? "设备名称相符，未验证时钟同步" : "强制扫频，独立时钟可能导致频响和相位误差", !same);
         if (modeOverride == "noise")
             return new MeasurementModeInfo("M2", "M2 独立时钟幅频", "粉红噪声 + Welch 功率谱平均；仅幅频，不依赖共时钟", true);
-        if (same) return new MeasurementModeInfo("M1", "M1 同设备扫频", "同一硬件（按设备名识别）；扫频反卷积", false);
+        if (same) return new MeasurementModeInfo("M1", "M1 同设备扫频", "按设备名推断同设备，未验证时钟同步", false);
         return new MeasurementModeInfo("M2", "M2 独立时钟幅频", "输出与输入为不同硬件；粉红噪声 + Welch 平均（实验性）", true);
     }
 
@@ -188,13 +198,7 @@ public sealed class AudioService
             await play;
             await Task.Delay(300, ct);
             var captured = cap.StopAndReadMono();
-            var (peak, rms, noise) = AnalyzeCapture(captured, cap.SampleRate);
-            bool signal = peak > -55 && rms > -70;
-            return new LevelCheckResult
-            {
-                HasSignal = signal, PeakDb = peak, RmsDb = rms, NoiseFloorDb = noise, CaptureSampleRate = cap.SampleRate, PlaybackSucceeded = true,
-                Message = signal ? $"输入有效：峰值 {peak:0.0} dBFS，均方根 {rms:0.0} dBFS；可开始测量。" : $"未检测到有效输入（峰值 {peak:0.0} dBFS）。请检查人工耳输入连接、耳机是否耦合好，并确认输出有声音。"
-            };
+            return SingleEarPilot.Analyze(captured, cap.SampleRate, side);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -352,6 +356,8 @@ public sealed class AudioService
             var mode = new MeasurementModeInfo("M2", "双声道同步幅频", "左右耳同时采集 · 粉红噪声 + Welch 平均", true);
             req.Side = ChannelSide.Left; var left = BuildResult(req, mode, leftRaw, data[0], calibration, outFs, outName, inName, cap.SampleRate);
             req.Side = ChannelSide.Right; var right = BuildResult(req, mode, rightRaw, data[1], rightCalibration, outFs, outName, inName, cap.SampleRate);
+            if (leftRaw.Count == 0) left.Warnings.Add(NoiseAlignmentWarning);
+            if (rightRaw.Count == 0) right.Warnings.Add(NoiseAlignmentWarning);
             left.IsStereoCapture = right.IsStereoCapture = true;
             return (left, right);
         }
@@ -383,7 +389,15 @@ public sealed class AudioService
             progress?.Report("正在反卷积与校准…");
             var captured = cap.StopAndReadMono();
             var detail = ResponseTimeAnalysis.AnalyzeFromCapturedSweep(captured, sweep, fs, 120);
-            var result = BuildResult(req, mode, detail.MagnitudeDb, captured, calibration, fs, outName, inName, fs);
+            var result = BuildResult(req, mode, detail.MagnitudeDb, captured, calibration, fs, outName, inName, fs, SweepMethod(detail));
+            if (detail.ValidTailSamples < .089 * fs)
+            {
+                result.Quality = "NeedsRetake";
+                result.Warnings.Add("质量：本次扫频缺少有效主峰或完整尾音，无法可靠分析时域。请检查采集设备。");
+                return result;
+            }
+            if (mode.Experimental)
+                result.Warnings.Add("强制跨设备扫频可能存在时钟漂移，无法从标称采样率确认相位准确度。");
             result.PhaseDegrees = detail.PhaseDegrees; result.GroupDelayMs = detail.GroupDelayMs; result.Decay = detail.Decay;
             result.ImpulseResponse = detail.ImpulseResponse; result.ImpulsePeakIndex = detail.ImpulsePeakIndex;
             result.ImpulseWindow = Services.CsdInput.HannWindow;
@@ -392,6 +406,8 @@ public sealed class AudioService
         }
         finally { cap?.Dispose(); }
     }
+
+    private const string NoiseAlignmentWarning = "质量：未能连续匹配播放的粉红噪声。请检查输入通道、录音中断及设备时钟后重测。";
 
     private async Task<MeasurementResult> MeasureNoiseAsync(MeasurementRequest req, CalibrationProfile? calibration, MeasurementModeInfo mode, IProgress<string>? progress, CancellationToken ct, IReadOnlyList<EqBand>? playbackEq)
     {
@@ -419,37 +435,57 @@ public sealed class AudioService
             progress?.Report("正在计算 Welch 功率谱并校准…");
             var captured = cap.StopAndReadMono();
             var raw = ResponseAnalysis.AnalyzeWelchNoise(captured, cap.SampleRate, noise, outFs);
-            return BuildResult(req, mode, raw, captured, calibration, outFs, outName, inName, cap.SampleRate);
+            var result = BuildResult(req, mode, raw, captured, calibration, outFs, outName, inName, cap.SampleRate);
+            if (raw.Count == 0) result.Warnings.Add(NoiseAlignmentWarning);
+            return result;
         }
         finally { cap?.Dispose(); }
     }
 
-    private MeasurementResult BuildResult(MeasurementRequest req, MeasurementModeInfo mode, List<CurvePoint> raw, double[] captured, CalibrationProfile? calibration, int outRate, string outName, string inName, int captureRate)
+    internal const string StandardSweepMethod = "sweep-gate-v2";
+    internal const string ExtendedSweepMethod = "sweep-gate-v3-bass300";
+
+    internal static string SweepMethod(SweepTimeAnalysis detail) =>
+        detail.ExtendedBassWindow ? ExtendedSweepMethod : StandardSweepMethod;
+
+    private MeasurementResult BuildResult(MeasurementRequest req, MeasurementModeInfo mode, List<CurvePoint> raw, double[] captured, CalibrationProfile? calibration, int outRate, string outName, string inName, int captureRate, string analysisMethod = "welch-psd-v2")
     {
         var result = new MeasurementResult
         {
             Side = req.Side, ModeCode = mode.Code, ModeLabel = mode.Label, OutputDeviceId = req.OutputDeviceId, OutputDeviceName = outName,
             InputDeviceId = req.InputDeviceId, InputDeviceName = inName, OutputSampleRate = outRate, CaptureSampleRate = captureRate,
             RawUncalibrated = raw.Select(p => new CurvePoint(p.Frequency, p.ValueDb)).ToList(),
-            CalibrationName = calibration?.Name ?? "未校准"
+            CalibrationName = calibration?.Name ?? "未校准",
+            AnalysisMethod = analysisMethod
         };
-        ApplyCalibrationAndQuality(result, calibration, captured);
+        ApplyCalibrationAndQuality(result, calibration, captured, hasSilentLeadIn: true);
         result.Warnings.Insert(0, $"{mode.Label} · {outName} → {inName}");
         return result;
     }
 
-    public void ApplyCalibrationAndQuality(MeasurementResult result, CalibrationProfile? calibration, double[]? captured = null)
+    public void ApplyCalibrationAndQuality(MeasurementResult result, CalibrationProfile? calibration, double[]? captured = null,
+        bool hasSilentLeadIn = false)
     {
-        result.RawCalibrated = CalibrationCurve.Apply(result.RawUncalibrated, calibration);
-        result.RawCalibrated = result.RawCalibrated.OrderBy(p => p.Frequency).ToList();
-        result.SmoothCalibrated = FrequencyCurve.SmoothFractionalOctave(result.RawCalibrated, 24);
+        result.RawCalibrated = FrequencyCurve.EnsureSorted(CalibrationCurve.Apply(result.RawUncalibrated, calibration));
+        result.SmoothCalibrated = FrequencyCurve.SmoothFractionalOctaveOnGrid(result.RawCalibrated, 24);
         result.CalibrationName = calibration?.Name ?? "未校准";
         result.CalibrationSha256 = calibration?.Sha256 ?? "";
+        result.CalibrationMinHz = calibration?.Points.FirstOrDefault()?.Frequency ?? 0;
+        result.CalibrationMaxHz = calibration?.Points.LastOrDefault()?.Frequency ?? 0;
+        result.Warnings.RemoveAll(w => w.StartsWith("校准范围：", StringComparison.Ordinal));
+        if (calibration != null && result.RawCalibrated.Count > 0 &&
+            (result.CalibrationMinHz > result.RawCalibrated[0].Frequency + .001 ||
+             result.CalibrationMaxHz < result.RawCalibrated[^1].Frequency - .001))
+            result.Warnings.Add($"校准范围：{result.CalibrationMinHz:0.#}–{result.CalibrationMaxHz:0.#} Hz。范围外仅保留未校准值。");
         if (captured == null) return;
-        var (peak, rms, noise) = AnalyzeCapture(captured, result.CaptureSampleRate);
+        var (peak, rms, noise, excludedDb, bandDb) = AnalyzeMeasurementCapture(captured, result.CaptureSampleRate, hasSilentLeadIn);
+        result.ExcludedFirstSampleDb = excludedDb;
+        result.NoiseRms20HzTo20KHzDb = bandDb;
         result.PeakDb = peak; result.SignalRmsDb = rms; result.NoiseFloorDb = noise; result.SnrDb = Math.Clamp(rms - noise, 0, 120);
         result.Clipping = peak >= -0.05; result.HasSignal = peak > -55 && rms > -72;
         result.Warnings.RemoveAll(w => w.StartsWith("质量：", StringComparison.Ordinal) || w.StartsWith("· 质量", StringComparison.Ordinal) || w.StartsWith("提示：40 Hz", StringComparison.Ordinal));
+        if (result.ExcludedFirstSampleDb is double first)
+            result.Warnings.Add($"质量：前导静音首样点为孤立尖峰（{first:0.000} dBFS），仅此点未计入峰值，原始录音保留。");
         if (result.Clipping) result.Warnings.Add("质量：采集接近满刻度/削波，请降低输出电平后重测。");
         if (!result.HasSignal) result.Warnings.Add("质量：输入信号过弱，请检查人工耳连接与输出电平。");
         if (result.HasSignal && result.SnrDb < 20) result.Warnings.Add($"质量：信噪比偏低（{result.SnrDb:0.0} dB）。");
@@ -497,16 +533,22 @@ public sealed class AudioService
         return scaled;
     }
 
+    private static (double peak, double rms, double noise) AnalyzeCapture(double[] captured, int sampleRate)
+    {
+        var (peak, rms, noise, _, _) = AnalyzeMeasurementCapture(captured, sampleRate, hasSilentLeadIn: false);
+        return (peak, rms, noise);
+    }
+
     /// <summary>
     /// 播放前先预留 450 ms 静音采集：跳过前 220 ms USB 麦克风开启/DC 瞬态冲击，用 220–420 ms 稳态静默估计底噪，
     /// 再用稳态播放段估计信号 RMS。
     /// </summary>
-    private static (double peak, double rms, double noise) AnalyzeCapture(double[] captured, int sampleRate)
+    private static (double peak, double rms, double noise, double? excludedDb, double? bandDb)
+        AnalyzeMeasurementCapture(double[] captured, int sampleRate, bool hasSilentLeadIn)
     {
-        if (captured.Length == 0) return (-120, -120, -120);
+        if (captured.Length == 0) return (-120, -120, -120, null, null);
+        bool reservedSilence = hasSilentLeadIn && sampleRate is >= 8000 and <= 192000;
         sampleRate = Math.Clamp(sampleRate, 8000, 192000);
-        double peak = 0; for (int i = 0; i < captured.Length; i++) peak = Math.Max(peak, Math.Abs(captured[i]));
-        double peakDb = 20 * Math.Log10(Math.Max(1e-12, peak));
         static double RmsDb(double[] data, int start, int end)
         {
             start = Math.Clamp(start, 0, data.Length); end = Math.Clamp(end, start, data.Length);
@@ -519,15 +561,19 @@ public sealed class AudioService
         int sigStart = (int)(sampleRate * 0.55);
         int tail = (int)(sampleRate * 0.35);
         int sigEnd = captured.Length - tail;
-        if (captured.Length >= (int)(sampleRate * 1.3) && noiseEnd - noiseStart > 512 && sigEnd - sigStart > sampleRate / 2)
+        bool fullWindow = captured.Length >= (int)(sampleRate * 1.3) && noiseEnd - noiseStart > 512 && sigEnd - sigStart > sampleRate / 2;
+        bool excludeFirst = reservedSilence && fullWindow && CaptureDiagnostics.IsIsolatedFirstSample(captured, sampleRate);
+        double peak = 0;
+        for (int i = excludeFirst ? 1 : 0; i < captured.Length; i++) peak = Math.Max(peak, Math.Abs(captured[i]));
+        double peakDb = 20 * Math.Log10(Math.Max(1e-12, peak));
+        if (fullWindow)
         {
+            double? excludedDb = excludeFirst ? 20 * Math.Log10(Math.Abs(captured[0])) : null;
+            double? bandDb = reservedSilence ? CaptureDiagnostics.BandRmsDb(captured.AsSpan(noiseStart, noiseEnd - noiseStart), sampleRate) : null;
             double noisePre = RmsDb(captured, noiseStart, noiseEnd);
-            // 也检查结尾静默段后半部分（避开混响尾音）取较小值作为稳态底噪，避免偶发微碰噪声误判
-            int postStart = Math.Clamp(captured.Length - (int)(sampleRate * 0.16), sigEnd, captured.Length);
-            double noisePost = captured.Length - postStart > 256 ? RmsDb(captured, postStart, captured.Length) : noisePre;
-            double noise = Math.Min(noisePre, noisePost);
+            // 使用事先固定的前导区间，避免在前后两段择低引入偏差或把播放尾音当作底噪。
             double sig = RmsDb(captured, sigStart, sigEnd);
-            return (peakDb, sig, noise);
+            return (peakDb, sig, noisePre, excludedDb, bandDb);
         }
         // 极短采集（异常/测试）回退到块分位估计。
         int block = Math.Max(1, sampleRate / 20);
@@ -538,7 +584,7 @@ public sealed class AudioService
         blockRms.Sort();
         double fallbackNoise = blockRms[Math.Min(blockRms.Count - 1, Math.Max(0, blockRms.Count / 4))];
         double fallbackSig = blockRms[Math.Min(blockRms.Count - 1, (int)(blockRms.Count * 0.85))];
-        return (peakDb, fallbackSig, fallbackNoise);
+        return (peakDb, fallbackSig, fallbackNoise, null, null);
     }
 
     private static string? SaveRawWav(ChannelSide side, double[] samples, int sampleRate)

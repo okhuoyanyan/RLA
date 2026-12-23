@@ -60,11 +60,12 @@ public partial class SpeakerView
 
     private string RouteHint(SpeakerChannelSpec ch)
     {
-        if (ch.IsSubwoofer && S.Room.WiringMode == SpeakerWiringMode.StereoDacPhysical21)
-            return "左右主箱同时输出低频，测到的是分接后的合成低频。麦克风留在原位。";
-        if (ch.Id == "FC" && S.Room.WiringMode == SpeakerWiringMode.VirtualPhantomCenter)
-            return "左右主箱同时发声，模拟中置。麦克风留在原位。";
-        return (TimingRefCheck.IsChecked == true && ch.Id != "FL" ? "先由左前箱发出短促定位音。" : "") +
+        string timing = TimingRefCheck.IsChecked == true ? "先由左前箱发出短促定位音。" : "";
+        if (ch.IsSubwoofer && S.Room.WiringMode is SpeakerWiringMode.StereoDacPhysical21 or SpeakerWiringMode.VirtualNoCenterNoSub)
+            return timing + "左右主箱同时输出低频，测到的是分接后的合成低频。麦克风留在原位。";
+        if (ch.Id == "FC" && S.Room.WiringMode is SpeakerWiringMode.VirtualPhantomCenter or SpeakerWiringMode.VirtualNoCenterNoSub)
+            return timing + "左右主箱同时发声，模拟中置。麦克风留在原位。";
+        return timing +
             "沿青色线核对声道，麦克风留在原位。";
     }
 

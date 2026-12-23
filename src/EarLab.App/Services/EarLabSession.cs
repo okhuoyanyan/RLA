@@ -395,10 +395,7 @@ public sealed partial class EarLabSession : IDisposable
         foreach (var m in new[] { Left, Right })
         {
             if (m == null || m.IsStereoCapture) continue;
-            m.RawCalibrated = CalibrationCurve.Apply(m.RawUncalibrated, Calibration);
-            m.SmoothCalibrated = FrequencyCurve.SmoothFractionalOctave(m.RawCalibrated, 24);
-            m.CalibrationName = Calibration?.Name ?? "未校准";
-            m.CalibrationSha256 = Calibration?.Sha256 ?? "";
+            Audio.ApplyCalibrationAndQuality(m, Calibration);
             m.Warnings.RemoveAll(w => w.StartsWith("质量：未加载人工耳校准", StringComparison.Ordinal));
             if (Calibration == null) m.Warnings.Add("质量：未加载人工耳校准，仅可作探索曲线。");
         }
@@ -415,19 +412,18 @@ public sealed partial class EarLabSession : IDisposable
 
     private void RecomputeFor(MeasurementResult m)
     {
-        m.RawCalibrated = CalibrationCurve.Apply(m.RawUncalibrated, Calibration);
-        m.SmoothCalibrated = FrequencyCurve.SmoothFractionalOctave(m.RawCalibrated, 24);
-        m.CalibrationName = Calibration?.Name ?? "未校准";
-        m.CalibrationSha256 = Calibration?.Sha256 ?? "";
+        Audio.ApplyCalibrationAndQuality(m, Calibration);
     }
 
     public List<CurvePoint>? GetAveragedCurve()
     {
         var curves = new List<List<CurvePoint>>();
-        if (Left?.SmoothCalibrated.Count > 0) curves.Add(FrequencyCurve.SmoothFractionalOctave(Left.SmoothCalibrated, 24));
-        if (Right?.SmoothCalibrated.Count > 0) curves.Add(FrequencyCurve.SmoothFractionalOctave(Right.SmoothCalibrated, 24));
+        if (Left?.SmoothCalibrated.Count > 0) curves.Add(Left.SmoothCalibrated);
+        if (Right?.SmoothCalibrated.Count > 0) curves.Add(Right.SmoothCalibrated);
         if (curves.Count == 0) return null;
-        var grid = FrequencyCurve.CreateLogGrid();
+        double lo = curves.Max(c => c[0].Frequency), hi = curves.Min(c => c[^1].Frequency);
+        if (lo >= hi) return null;
+        var grid = FrequencyCurve.CreateLogGrid(fMin: lo, fMax: hi);
         var res = new List<CurvePoint>(grid.Length);
         for (int i = 0; i < grid.Length; i++)
         {

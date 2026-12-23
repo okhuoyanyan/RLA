@@ -56,19 +56,12 @@ public static class GuidedAutoRunner
             Log($"side={side} auto-mode={mode.Code} micVol={(origMicVol >= 0 ? origMicVol.ToString("P0") : "N/A")} out={session.RenderDevices.FirstOrDefault(d => d.Id == outId)?.Name} in={session.CaptureDevices.FirstOrDefault(d => d.Id == inId)?.Name}");
 
             // 1) 低电平提示音探测：自动估算最佳播放幅度与麦克风输入增益
-            double probeAmp = StartAmplitude;
-            LevelCheckResult? probe = null;
-            for (int p = 0; p < 2; p++)
-            {
-                ct.ThrowIfCancellationRequested();
-                progress?.Invoke(p == 0 ? "正在确认连接…" : "正在调整输入电平…");
-                probe = await session.Audio.CheckLevelAsync(outId, inId, side, probeAmp, ct);
-                Log($"pilot#{p + 1} amp={probeAmp:0.000} mic={curMicVol:P0} playback={probe.PlaybackSucceeded} signal={probe.HasSignal} peak={probe.PeakDb:0.00} rms={probe.RmsDb:0.00} noise={probe.NoiseFloorDb:0.00}");
-                if (!probe.PlaybackSucceeded) return Fail("没有找到可用的输出设备。请在高级工具里确认耳机输出后再试。", null, probeAmp);
-                if (probe.HasSignal) break;
-                probeAmp = 0.16;
-            }
-            if (probe == null || !probe.HasSignal) return Fail("没有检测到声音。请检查耳机插头和耳塞是否装好，然后再试一次。", null, probeAmp);
+            const double probeAmp = StartAmplitude;
+            ct.ThrowIfCancellationRequested();
+            progress?.Invoke($"正在确认{sideName}连接…");
+            var probe = await session.Audio.CheckLevelAsync(outId, inId, side, probeAmp, ct);
+            Log($"pilot#1 amp={probeAmp:0.000} mic={curMicVol:P0} playback={probe.PlaybackSucceeded} signal={probe.HasSignal} peak={probe.PeakDb:0.00} rms={probe.RmsDb:0.00} noise={probe.NoiseFloorDb:0.00}");
+            if (!probe.PlaybackSucceeded || !probe.HasSignal) return Fail(probe.Message, null, probeAmp);
 
             // 以提示音峰值为依据预估正式信号幅度
             double targetTonePeak = mode.Code == "M2" ? -9.5 : -10.0;
@@ -85,12 +78,9 @@ public static class GuidedAutoRunner
                     await Task.Delay(120, ct);
                     progress?.Invoke("麦克风增益偏高，正在自动回调至 85% 重新校准…");
                     var reProbe = await session.Audio.CheckLevelAsync(outId, inId, side, probeAmp, ct);
-                    Log($"pilot-mic-tune mic={curMicVol:P0} amp={probeAmp:0.000} peak={reProbe.PeakDb:0.00} noise={reProbe.NoiseFloorDb:0.00}");
-                    if (reProbe.HasSignal)
-                    {
-                        probe = reProbe;
-                        amplitude = Math.Clamp(probeAmp * Math.Pow(10, (targetTonePeak - probe.PeakDb) / 20.0), MinAmplitude, MaxAmplitude);
-                    }
+                    Log($"pilot-mic-tune mic={curMicVol:P0} amp={probeAmp:0.000} signal={reProbe.HasSignal} peak={reProbe.PeakDb:0.00} noise={reProbe.NoiseFloorDb:0.00}");
+                    if (!reProbe.PlaybackSucceeded || !reProbe.HasSignal) return Fail(reProbe.Message, null, probeAmp);
+                    amplitude = Math.Clamp(probeAmp * Math.Pow(10, (targetTonePeak - reProbe.PeakDb) / 20.0), MinAmplitude, MaxAmplitude);
                 }
             }
 
@@ -111,6 +101,7 @@ public static class GuidedAutoRunner
                     Amplitude = Math.Round(amplitude, 4), SweepSeconds = 2.8, NoiseSeconds = 6.0
                 };
                 var res = await session.Audio.MeasureAsync(req, session.Calibration, null, ct);
+                ct.ThrowIfCancellationRequested();
                 Log($"trial#{attempt} amp={amplitude:0.0000} mic={curMicVol:P0} mode={res.ModeCode} quality={res.Quality} peak={res.PeakDb:0.00} rms={res.SignalRmsDb:0.00} noise={res.NoiseFloorDb:0.00} snr={res.SnrDb:0.0} clip={res.Clipping} signal={res.HasSignal} shapeWarn={res.Warnings.Any(w => w.StartsWith("质量：曲线", StringComparison.Ordinal))}");
 
                 // 先处理过高/削波：先降软件播放幅度，已达最低仍过载则自动调低 Windows 麦克风输入音量。
@@ -137,6 +128,12 @@ public static class GuidedAutoRunner
                     return Fail("输入信号太强，已自动降到安全下限仍过载。请适当调小耳放/系统音量后重试。", res, amplitude);
                 }
 
+                if (SealRetakeMessage(res, sideName) is { } sealMessage)
+                {
+                    Log($"trial#{attempt} stop: {sealMessage}");
+                    return Fail(sealMessage, null, amplitude);
+                }
+
                 // 信噪比偏低且麦克风仍处高增益区（>= 92%），优先试降到 85% 避开前级噪声爆发
                 if (res.HasSignal && res.SnrDb < 26.0 && curMicVol >= 0.92f && attempt < MaxTrials)
                 {
@@ -152,7 +149,8 @@ public static class GuidedAutoRunner
                 if (!res.HasSignal || res.PeakDb < -38.0 || res.SnrDb < 20.0)
                 {
                     bool weak = !res.HasSignal || res.PeakDb < -38.0;
-                    if (amplitude < MaxAmplitude * 0.98)
+                    // 剩余空间不足一次最小步进时，走到达上限的处理，不再增加输出。
+                    if (amplitude + 0.015 <= MaxAmplitude)
                     {
                         double factor = weak ? (res.PeakDb < -90 ? 3.0 : Math.Clamp(Math.Pow(10, (-10.0 - res.PeakDb) / 20.0), 1.8, 4.0)) : 1.8;
                         double higher = Math.Clamp(amplitude * factor, amplitude + 0.015, MaxAmplitude);
@@ -180,7 +178,7 @@ public static class GuidedAutoRunner
             if (accepted == null) return Fail("连续调整后仍未得到稳定结果。请检查耳机连接和耳塞密封后再试。", null, amplitude);
 
             // 3) 若为 M1 同设备扫频，按已锁定最佳电平自动再补采 2 次（共 3 次），做脉冲响应相干平均与同位稳定性统计，
-            //    显著压低底噪（约 +4.8 dB SNR），让 CSD 3D 瀑布图与群延迟一次点击即清晰可用。
+            //    采集波动与实测段功率比分别保存，重复次数不能证明实际底噪改善。
             if (accepted.ModeCode == "M1" && AutoSweepRepeats > 1)
             {
                 var captures = new List<MeasurementResult> { accepted };
@@ -196,8 +194,22 @@ public static class GuidedAutoRunner
                     try
                     {
                         var extra = await session.Audio.MeasureAsync(repReq, session.Calibration, null, ct);
+                        ct.ThrowIfCancellationRequested();
                         Log($"repeat#{r}/{AutoSweepRepeats} amp={chosenAmp:0.0000} mic={chosenMicVol:P0} quality={extra.Quality} peak={extra.PeakDb:0.00} snr={extra.SnrDb:0.0} clip={extra.Clipping} signal={extra.HasSignal}");
-                        if (extra.HasSignal && !extra.Clipping && extra.ModeCode == "M1" && extra.Quality != "NeedsRetake")
+                        if (extra.AnalysisMethod != accepted.AnalysisMethod)
+                        {
+                            Log($"repeat#{r} skipped: analysis method {extra.AnalysisMethod} differs from {accepted.AnalysisMethod}");
+                            continue;
+                        }
+                        if (SealRetakeMessage(extra, sideName) is { } sealMessage)
+                        {
+                            Log($"repeat#{r} stop: {sealMessage}");
+                            return Fail(sealMessage, null, chosenAmp);
+                        }
+                        if (extra.HasSignal && !extra.Clipping && extra.ModeCode == "M1" && extra.Quality != "NeedsRetake" &&
+                            extra.CaptureSampleRate == accepted.CaptureSampleRate && extra.OutputSampleRate == accepted.OutputSampleRate &&
+                            extra.ImpulseResponse.Count == accepted.ImpulseResponse.Count &&
+                            extra.CalibrationSha256 == accepted.CalibrationSha256)
                             captures.Add(extra);
                     }
                     catch (OperationCanceledException) { throw; }
@@ -214,6 +226,7 @@ public static class GuidedAutoRunner
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
             session.SuggestedMeasureAmplitude = chosenAmp;
             string micNote = micVolChanged ? $" · 麦克风 {origMicVol:P0}→{chosenMicVol:P0}" : "";
             string repNote = accepted.RepeatCount >= 2 ? $" · {accepted.RepeatCount}次平均" : "";
@@ -240,10 +253,48 @@ public static class GuidedAutoRunner
         }
     }
 
-    private static MeasurementResult MergeSweepRepeats(EarLabSession session, List<MeasurementResult> captures)
+    // 40 Hz 是夹具读数，仅在本次扫频质量已不合格时提示检查密封。
+    internal static string? SealRetakeMessage(MeasurementResult m, string sideName)
+    {
+        if (m.ModeCode != "M1" || m.IsStereoCapture || !m.HasSignal || m.Clipping ||
+            !double.IsFinite(m.PeakDb) || m.PeakDb > -1.5 || !double.IsFinite(m.SnrDb) ||
+            (m.SnrDb >= 20 && m.Quality != "NeedsRetake") ||
+            m.ImpulseResponse.Count == 0 || Math.Min(m.CaptureSampleRate, m.OutputSampleRate) <= 1000)
+            return null;
+
+        // 与原始扫频及已知校准范围取交集，避免平滑曲线或插值端点掩盖缺测。
+        if ((m.CalibrationMinHz != 0 || m.CalibrationMaxHz != 0) &&
+            !(m.CalibrationMinHz is > 0 and <= 40 && m.CalibrationMaxHz >= 500 && double.IsFinite(m.CalibrationMaxHz)))
+            return null;
+        if (!CoversBand(m.RawUncalibrated) || !CoversBand(m.RawCalibrated)) return null;
+
+        double drop = FrequencyCurve.InterpolateLog(m.RawCalibrated, 40) - FrequencyCurve.InterpolateLog(m.RawCalibrated, 500);
+        if (drop >= -9.0) return null;
+        string reason = m.SnrDb < 20 ? $"信噪比偏低（{m.SnrDb:0.0} dB）" : "测量不稳定";
+        return $"{sideName}{reason}，40 Hz 比 500 Hz 低 {-drop:0.0} dB，可能漏气。请重新装紧耳塞套、检查密封，保持环境安静后重测。";
+
+        static bool CoversBand(List<CurvePoint> points)
+        {
+            // 沿用报告的 1/6 倍频程间距上限，并覆盖 100 Hz 以下的低频段。
+            if (points.Count <= 50 || points[0].Frequency > 40 || points[^1].Frequency < 500) return false;
+            double last = 0;
+            foreach (var p in points)
+            {
+                if (!double.IsFinite(p.Frequency) || p.Frequency <= last || !double.IsFinite(p.ValueDb)) return false;
+                if (last > 0 && last < 500 && p.Frequency > 40 && Math.Log2(p.Frequency / last) > 1d / 6 + 1e-6)
+                    return false;
+                last = p.Frequency;
+            }
+            return true;
+        }
+    }
+
+    internal static MeasurementResult MergeSweepRepeats(EarLabSession session, List<MeasurementResult> captures)
     {
         var first = captures[0];
-        int fs = first.OutputSampleRate > 0 ? first.OutputSampleRate : 48000;
+        if (captures.Any(c => c.AnalysisMethod != first.AnalysisMethod))
+            throw new InvalidOperationException("连测的扫频分析方法不一致，无法合并。");
+        int fs = first.CaptureSampleRate > 0 ? first.CaptureSampleRate : first.OutputSampleRate;
         var irInputs = captures
             .Where(c => c.ImpulseResponse.Count >= 64)
             .Select(c => ((IReadOnlyList<double>)c.ImpulseResponse, c.ImpulsePeakIndex))
@@ -267,31 +318,35 @@ public static class GuidedAutoRunner
             avgRaw.Add(new CurvePoint(f, 20.0 * Math.Log10(Math.Max(1e-12, linSum / captures.Count))));
         }
 
-        // 计算同位连测 100 Hz–8 kHz 逐点离散度
+        // 计算同位连测 100 Hz–8 kHz 逐点样本标准差，不再对 1/24 倍频程数据重复平滑。
         double stdMean = -1, stdP95 = -1, stdMax = -1;
-        try
+        if (captures.Count >= 2 && captures.All(m => m.SmoothCalibrated is { Count: > 1 } curve &&
+            curve[0].Frequency <= 100 && curve[^1].Frequency >= 8000))
         {
             var grid = FrequencyCurve.CreateLogGrid(180, 100, 8000);
-            var curves = captures.Select(c => FrequencyCurve.NormalizeAt(FrequencyCurve.SmoothFractionalOctave(c.SmoothCalibrated, 24))).ToList();
+            var curves = captures.Select(c => FrequencyCurve.NormalizeAt(c.SmoothCalibrated)).ToList();
             var stds = new List<double>(grid.Length);
             foreach (double f in grid)
             {
                 double mean = curves.Average(c => FrequencyCurve.InterpolateLog(c, f));
-                double variance = curves.Average(c => { double d = FrequencyCurve.InterpolateLog(c, f) - mean; return d * d; });
+                double variance = curves.Sum(c => { double d = FrequencyCurve.InterpolateLog(c, f) - mean; return d * d; }) / (curves.Count - 1);
                 stds.Add(Math.Sqrt(variance));
             }
             stds.Sort();
             stdMean = stds.Average();
-            stdP95 = stds[(int)Math.Min(stds.Count - 1, Math.Floor(stds.Count * 0.95))];
+            stdP95 = stds[(int)Math.Ceiling(stds.Count * .95) - 1];
             stdMax = stds[^1];
         }
-        catch { }
-
-        double snrGain = 10.0 * Math.Log10(captures.Count);
-        double avgNoise = captures.Average(c => c.NoiseFloorDb) - snrGain;
-        double avgSnr = Math.Clamp(captures.Average(c => c.SnrDb) + snrGain, 0, 120);
-        double avgPeak = captures.Average(c => c.PeakDb);
-        double avgRms = captures.Average(c => c.SignalRmsDb);
+        // 等长采集先平均实测功率再转 dB。10 log10(N) 只是非相关噪声下的理论改善量。
+        static double PowerMean(IEnumerable<double> levels) => 10 * Math.Log10(levels.Average(db => Math.Pow(10, db / 10)));
+        double avgNoise = PowerMean(captures.Select(c => c.NoiseFloorDb));
+        double avgRms = PowerMean(captures.Select(c => c.SignalRmsDb));
+        double avgSnr = Math.Clamp(avgRms - avgNoise, 0, 120);
+        double maxPeak = captures.Max(c => c.PeakDb);
+        // 只合并覆盖全部连测的带内噪声。旧项目没有静音段频谱，不能用全频值代替。
+        double? bandNoise = captures.All(c => c.NoiseRms20HzTo20KHzDb is double v && double.IsFinite(v))
+            ? PowerMean(captures.Select(c => c.NoiseRms20HzTo20KHzDb!.Value)) : null;
+        var excluded = captures.Where(c => c.ExcludedFirstSampleDb.HasValue).ToArray();
 
         var merged = new MeasurementResult
         {
@@ -304,17 +359,23 @@ public static class GuidedAutoRunner
             InputDeviceName = first.InputDeviceName,
             CaptureSampleRate = first.CaptureSampleRate,
             OutputSampleRate = first.OutputSampleRate,
-            PeakDb = avgPeak,
+            PeakDb = maxPeak,
             SignalRmsDb = avgRms,
             NoiseFloorDb = avgNoise,
+            NoiseRms20HzTo20KHzDb = bandNoise,
+            ExcludedFirstSampleDb = excluded.Select(c => c.ExcludedFirstSampleDb).Max(),
             SnrDb = avgSnr,
             Clipping = captures.Any(c => c.Clipping),
             HasSignal = captures.All(c => c.HasSignal),
-            Quality = avgSnr < 20 ? "NeedsRetake" : (avgSnr < 30 || avgPeak < -34 ? "Usable" : "Good"),
+            Quality = avgSnr < 20 || captures.Any(c => c.Clipping || !c.HasSignal || c.Quality == "NeedsRetake")
+                ? "NeedsRetake" : (avgSnr < 30 || maxPeak < -34 || captures.Any(c => c.Quality != "Good") ? "Usable" : "Good"),
             Warnings = new List<string>(first.Warnings),
             RawUncalibrated = avgRaw,
             CalibrationName = first.CalibrationName,
             WavPath = first.WavPath,
+            RepeatWavPaths = captures.Select(c => c.WavPath).OfType<string>().Where(path => path.Length > 0).ToList(),
+            AnalysisMethod = first.AnalysisMethod,
+            RepeatPhaseSpreadP95Deg = ResponseAnalysis.RepeatPhaseSpreadP95(irInputs, fs),
             Timestamp = DateTimeOffset.Now,
             ImpulseResponse = avgTime.Count >= 1 ? avgTime.ImpulseResponse : first.ImpulseResponse,
             ImpulseWindow = first.ImpulseWindow,
@@ -328,7 +389,12 @@ public static class GuidedAutoRunner
             RepeatStdMaxDb = stdMax,
         };
         session.Audio.ApplyCalibrationAndQuality(merged, session.Calibration);
-        merged.Warnings.Add($"平均：{captures.Count} 次同位 M1 扫频相干叠加（IR 底噪约 -{snrGain:0.0} dB）。");
+        if (excluded.Length > 0)
+        {
+            merged.Warnings.RemoveAll(s => s.StartsWith("质量：前导静音首样点", StringComparison.Ordinal));
+            merged.Warnings.Add($"有 {excluded.Length} 次录音首样点出现孤立尖峰，最高 {merged.ExcludedFirstSampleDb:0.000} dBFS。仅在峰值判断时排除该点，原始录音已保留。");
+        }
+        merged.Warnings.Add($"平均：{captures.Count} 次同位扫频，幅值取线性平均，脉冲对齐叠加。SNR 取各次信号与静音段的平均功率比。");
         return merged;
     }
 
@@ -537,8 +603,13 @@ public static class GuidedAutoRunner
 
     private static List<CurvePoint> AverageCurves(IEnumerable<MeasurementResult> valid, Func<MeasurementResult, List<CurvePoint>> selector)
     {
-        var curves = valid.Select(m => FrequencyCurve.SmoothFractionalOctave(selector(m), 24)).ToList();
-        var grid = FrequencyCurve.CreateLogGrid();
+        var curves = valid.Select(selector).ToList();
+        if (curves.Count == 0 || curves.Any(c => c.Count < 2))
+            throw new InvalidOperationException("缺少可用于拟合的有效频响。");
+        double low = curves.Max(c => c[0].Frequency), high = curves.Min(c => c[^1].Frequency);
+        if (low >= high || low > 1000 || high < 1000)
+            throw new InvalidOperationException("可比较的实测频段未覆盖 1 kHz。");
+        var grid = FrequencyCurve.CreateLogGrid(fMin:low,fMax:high);
         var avg = new List<CurvePoint>(grid.Length);
         for (int i = 0; i < grid.Length; i++)
         {

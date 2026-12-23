@@ -17,7 +17,7 @@ public class SpeakerSweepTests
         Assert.Equal(180, end);
         Assert.Equal((int)(2.4 * rate), sweep.Length);
         int start = rate / 4 + chirp.Length + (timing ? (int)(rate * 0.18) : 0);
-        Assert.Equal(2 * (start + sweep.Length + (int)(rate * 0.15)), output.Length);
+        Assert.Equal(2 * (start + sweep.Length + (int)(rate * 0.60)), output.Length);
         for (int i = 0; i < sweep.Length; i++)
         {
             int offset = 2 * (start + i);

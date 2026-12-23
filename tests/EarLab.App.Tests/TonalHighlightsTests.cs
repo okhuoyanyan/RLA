@@ -24,13 +24,18 @@ public sealed class TonalHighlightsTests
     }
 
     [Theory]
-    [InlineData(30,200,5,"低频")]
+    [InlineData(100,200,5,"低频")]
     [InlineData(200,500,-4,"中低频")]
     [InlineData(2000,5000,4,"中高频")]
     [InlineData(5000,8000,-4,"高频")]
     public void IsolatedBroadTraitsWinWithoutDuplicates(double low,double high,double gain,string label)
     {
-        var result = Analyze(f=>f>=low && f<=high ? gain : 0);
+        // 在频带边界明确放置样点，避免插值把外侧的台阶引入均值。
+        var data = Curve(f=>f>=low && f<=high ? gain : 0);
+        data.Add(new(low,gain));
+        data.Add(new(high,gain));
+        var sampled = FrequencyCurve.EnsureSorted(data);
+        var result = TonalHighlights.Analyze(sampled,Curve(_=>0),sampled,sampled);
         Assert.Contains(label,result.Title);
         var primary=Assert.Single(result.Items,i=>i.MarkerHz!=null);
         Assert.InRange(primary.MarkerHz!.Value,low,high);
@@ -38,17 +43,17 @@ public sealed class TonalHighlightsTests
     }
 
     [Fact]
-    public void TrebleLeadsWhileDeepBassRemainsAboveOneKilohertz()
+    public void TrebleAndBassAreRelativeToReference()
     {
-        double Reference(double f) => f<70 ? 8 : f<200 ? 5 : 0;
+        double Reference(double f) => f<200 ? 5 : 0;
         var target = Curve(Reference);
-        var avg = Curve(f=>Reference(f)+(f<60?-2:f<200?-.6:f>=8000?12:f>=5000?6:0));
+        var avg = Curve(f=>Reference(f)+(f<200?-2:f>=8000?12:f>=5000?6:0));
         var result = TonalHighlights.Analyze(avg,target,avg,avg);
-        Assert.StartsWith("高频明亮",result.Title);
+        Assert.StartsWith("高频高于参考",result.Title);
         Assert.Contains("kHz",result.Items[0].Evidence);
         Assert.InRange(result.Items[0].DeltaDb!.Value,5.8,6.2);
-        var bass = Assert.Single(result.Items,i=>i.Icon=="bass");
-        Assert.Contains("仍有分量",bass.Text);
+        var bass = Assert.Single(result.Items,i=>i.DeltaDb < 0);
+        Assert.Contains("低于参考",bass.Text);
         Assert.True(bass.DeltaDb<0);
         Assert.Equal(2,result.Items.Count);
     }
@@ -94,7 +99,7 @@ public sealed class TonalHighlightsTests
     [Fact]
     public void AdjacentShiftsDescribeTheChangeInEmphasis()
     {
-        var result=Analyze(f=>f<75?-2:f<200?2:0);
+        var result=Analyze(f=>f<170?-2:f<300?2:0);
         Assert.Contains(result.Items,i=>i.DeltaDb<0);
         Assert.Contains(result.Items,i=>i.DeltaDb>0);
     }

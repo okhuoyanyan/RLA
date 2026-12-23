@@ -117,11 +117,11 @@ public sealed class WorkbenchTests : IDisposable
         Assert.Equal("弦乐 & 人声",info.Model);
         Assert.True(info.HasBoth);
         Assert.Equal("oratory1990 In-Ear",info.TargetName);
-        Assert.InRange(info.OverallWeightedRmsDb!.Value,0,0.2);
+        Assert.InRange(info.ShapeRmsDb!.Value,0,0.2);
         Assert.True(info.CandidateCount > 1);
         Assert.Equal(0,info.ChannelDiffAllDb!.Value,4);
         Assert.DoesNotContain("复测",TuningReportBuilder.Describe(info));
-        Assert.DoesNotContain("ms",info.Timing);
+        Assert.Contains("校准范围未知",info.Conditions);
         Assert.Null(MeasurementReview.Check(_app.Left,_app.Right));
         _app.SetActiveTarget("harman-ie-2019");
         Assert.Equal(info.TargetName,TuningReportBuilder.Inspect(_app).TargetName);
@@ -140,19 +140,19 @@ public sealed class WorkbenchTests : IDisposable
         var flat = TuningReportBuilder.Inspect(_app);
         Assert.All(flat.Highlights, row => Assert.True(row.DeltaDb == null || Math.Abs(row.DeltaDb.Value) < .2));
         Assert.Null(flat.FeatureHz);
-        Assert.Empty(flat.DecayInsights);
+        Assert.NotEmpty(flat.Highlights);
         Assert.DoesNotContain("瀑布图", TuningReportBuilder.Describe(flat));
-        var baseline = _app.Left!.SmoothCalibrated;
+        var baseline = _app.Left!.RawCalibrated;
         HeadphoneInspectionSummary Shape(double hz, double gain)
         {
             foreach (var m in new[] { _app.Left!, _app.Right! })
-                m.SmoothCalibrated = baseline.Select(p => new CurvePoint(p.Frequency, p.ValueDb +
+                m.RawCalibrated = baseline.Select(p => new CurvePoint(p.Frequency, p.ValueDb +
                     gain * Math.Exp(-Math.Pow(Math.Log2(p.Frequency/hz)/.48, 2)))).ToList();
             return TuningReportBuilder.Inspect(_app);
         }
-        var bass = Shape(105, 8);
+        var bass = Shape(154, 8);
         var mid = Shape(3150, -8);
-        Assert.InRange(bass.FeatureHz!.Value, 80, 135);
+        Assert.InRange(bass.FeatureHz!.Value, 110, 200);
         Assert.True(bass.FeatureDeltaDb > 0);
         Assert.InRange(mid.FeatureHz!.Value, 2450, 4000);
         Assert.True(mid.FeatureDeltaDb < 0);
@@ -167,7 +167,7 @@ public sealed class WorkbenchTests : IDisposable
     {
         MeasurePair();
         foreach (var m in new[] { _app.Left!, _app.Right! })
-            m.SmoothCalibrated = m.SmoothCalibrated.Select(p => new CurvePoint(p.Frequency, p.ValueDb
+            m.RawCalibrated = m.RawCalibrated.Select(p => new CurvePoint(p.Frequency, p.ValueDb
                 - 7 * Math.Exp(-Math.Pow(Math.Log2(p.Frequency/550)/.31,2))
                 + 6 * Math.Exp(-Math.Pow(Math.Log2(p.Frequency/2550)/.26,2)))).ToList();
         var s = TuningReportBuilder.Inspect(_app);
@@ -185,44 +185,38 @@ public sealed class WorkbenchTests : IDisposable
     }
 
     [Fact]
-    public void BothMeasuredRidgesShareOneWaterfallInTheExport()
+    public void ReportRejectsMixedAlgorithmsAndLimitsNarrowCalibrationToCoveredBands()
     {
         MeasurePair();
-        foreach (var (m, hz, tau) in new[] { (_app.Left!, 3000, 2.5), (_app.Right!, 120, 40.0) })
-        {
-            m.ModeCode = "M1";
-            m.CaptureSampleRate = m.OutputSampleRate = 48000;
-            m.ImpulsePeakIndex = 0;
-            m.ImpulseResponse = Enumerable.Range(0,4320).Select(i => i == 0 ? 1 :
-                .08 * Math.Exp(-i / (48 * tau)) * Math.Sin(2 * Math.PI * hz * i / 48000)).ToList();
-        }
-        var info = TuningReportBuilder.Inspect(_app);
-        Assert.InRange(info.DecayReport!.HighResonanceHz!.Value, 2700, 3300);
-        Assert.InRange(info.DecayReport.BassResonanceHz!.Value, 100, 140);
-        var grid = Assert.IsType<DecayGrid>(info.DecayReport.WaterfallGrid);
-        Assert.Equal(60, grid.FrequenciesHz.First(), 2);
-        Assert.Equal(10000, grid.FrequenciesHz.Last(), 2);
-        Assert.Equal(40, grid.TimesMs.Last(), 2);
-        Assert.InRange(info.DecayInsights.Count, 2, 4);
-        var text = TuningReportBuilder.Describe(info);
-        string waterfall = text.Split("3D 瀑布图").Single(t => t.Contains("60–10000 Hz"));
-        Assert.DoesNotContain("热力图", text);
-        Assert.Equal(2, text.Split("瀑布图").Length);
-        Assert.Contains(info.DecayHeadline, waterfall);
-        foreach (var item in info.DecayInsights)
-        {
-            Assert.Contains(item.Text, waterfall);
-            Assert.Contains(item.Evidence, waterfall);
-            Assert.Contains("dB", item.ValueLabel);
-            Assert.Contains(item.ValueLabel, waterfall);
-        }
+        _app.Left!.AnalysisMethod="welch-psd-v2";
+        var mixed=TuningReportBuilder.Inspect(_app);
+        Assert.False(mixed.HasAny);
+        Assert.Contains("算法",mixed.TargetName);
+        _app.Right!.AnalysisMethod="welch-psd-v2";
+        _app.Left.CalibrationMinHz=200;
+        _app.Left.CalibrationMaxHz=5000;
+        var limited=TuningReportBuilder.Inspect(_app);
+        Assert.True(limited.HasBoth);
+        Assert.Null(limited.ShapeRmsDb);
+        Assert.Null(limited.ChannelDiffAllDb);
+        Assert.Empty(limited.Highlights);
+        Assert.Equal(new[]{"中低频","中频","中高频"},limited.Bands.Select(b=>b.Label));
+        Assert.All(limited.AvgCurve!,point=>Assert.InRange(point.Frequency,200,5000));
+        _app.Left.CalibrationMaxHz=900;
+        var single=TuningReportBuilder.Inspect(_app);
+        Assert.True(single.HasRight);
+        Assert.False(single.HasLeft);
+        Assert.Null(single.ChannelDiffAllDb);
+        Assert.Contains("右耳",TuningReportBuilder.Describe(single));
+        _app.Right.RawCalibrated=[];
+        Assert.False(TuningReportBuilder.Inspect(_app).HasAny);
     }
 
     [Fact]
     public void ReferenceLibraryOnlyChangesTheComparison()
     {
         MeasurePair();
-        Assert.Null(TuningReportBuilder.Inspect(_app).DecayReport);
+        Assert.True(TuningReportBuilder.Inspect(_app).HasBoth);
         foreach (var m in new[] { _app.Left!, _app.Right! })
         {
             m.ModeCode = "M1";
@@ -236,11 +230,9 @@ public sealed class WorkbenchTests : IDisposable
         Assert.NotEqual(ear.TargetName,over.TargetName);
         Assert.Equal(ear.AvgCurve!.Select(p => p.ValueDb),over.AvgCurve!.Select(p => p.ValueDb));
         Assert.Equal(ear.ChannelDiffAllDb,over.ChannelDiffAllDb);
-        Assert.NotNull(ear.DecayReport?.BassGrid);
-        Assert.Equal(JsonSerializer.Serialize(ear.DecayReport), JsonSerializer.Serialize(over.DecayReport));
         Assert.Equal(before, JsonSerializer.Serialize(_app.BuildProject()));
         string htmlText = TuningReportBuilder.Describe(over);
-        Assert.Contains("3D 瀑布图",htmlText);
+        Assert.DoesNotContain("瀑布图",htmlText);
         Assert.DoesNotContain("热力图",htmlText);
     }
 
